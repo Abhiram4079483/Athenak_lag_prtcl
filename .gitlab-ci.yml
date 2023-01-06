@@ -16,6 +16,7 @@ lint_python-job:
     - ias-cuda01
   only:
     - master
+    - rst_hotfix
     - merge_requests
   script:
     - cd $CI_PROJECT_DIR
@@ -34,6 +35,7 @@ lint_c++-job:
     - ias-cuda01
   only:
     - master
+    - rst_hotfix
     - merge_requests
   script:
     - cd $CI_PROJECT_DIR/tst/scripts/style
@@ -51,6 +53,7 @@ regression_cpu-job:
     - ias-cuda01
   only:
     - master
+    - rst_hotfix
     - merge_requests
   script:
     - cd $CI_PROJECT_DIR/tst
@@ -68,6 +71,7 @@ regression_gpu-job:
     - ias-cuda01
   only:
     - master
+    - rst_hotfix
     - merge_requests
   script:
     - cd $CI_PROJECT_DIR/tst
