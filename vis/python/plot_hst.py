@@ -41,7 +41,11 @@ def main(**kwargs):
     # Plot data
     plt.figure()
     plt.plot(x_vals, y_vals)
-    plt.show()
+    # plt.show()
+    if output_file != 'show':
+        plt.savefig(output_file)
+    else:
+        plt.show()
 
 
 # Execute main function
