@@ -41,6 +41,7 @@ def main(**kwargs):
     # Plot data
     plt.figure()
     plt.plot(x_vals, y_vals)
+    plt.yscale('log')
     # plt.show()
     if output_file != 'show':
         plt.savefig(output_file)
