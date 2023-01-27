@@ -485,7 +485,14 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int n0 = pdata->nhist;
   int nuser = 11;
-  pdata->nhist += nuser;
+  pdata->nhist = nuser;
+    // std::cout << "nhist = " << pdata->nhist << std::endl;
+  if (pdata->nhist > NHISTORY_VARIABLES) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "User history function specified pdata->nhist larger than"
+              << " NHISTORY_VARIABLES" << std::endl;
+    exit(EXIT_FAILURE);
+  }
   pdata->label[n0+0] = "E-int";
   pdata->label[n0+1] = "Vcnm ";
   pdata->label[n0+2] = "Vunm ";
@@ -702,9 +709,9 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0) {
       xcenter_sn_.h_view(1) = xrand_array[1]*(lxmax2-lxmin2)+lxmin2;
       xcenter_sn_.h_view(2) = xrand_array[2]*(lxmax3-lxmin3)+lxmin3;
       // for testing
-      xcenter_sn_.h_view(0) = 0.5*(lxmax1+lxmin1);
-      xcenter_sn_.h_view(1) = 0.5*(lxmax2+lxmin2);
-      xcenter_sn_.h_view(2) = 0.5*(lxmax3+lxmin3);
+      // xcenter_sn_.h_view(0) = 0.5*(lxmax1+lxmin1);
+      // xcenter_sn_.h_view(1) = 0.5*(lxmax2+lxmin2);
+      // xcenter_sn_.h_view(2) = 0.5*(lxmax3+lxmin3);
       // std::cout << "my_rank " << global_variable::my_rank << std::endl;
       // std::cout << "RK3 time step " << bdt << std::endl;
       // std::cout << "time step stored in pm " << pm->dt << std::endl;

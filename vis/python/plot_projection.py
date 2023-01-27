@@ -85,8 +85,9 @@ run_label=('test run')
 # parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk2_plm/bin/")
 # parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk4_nocool/bin/")
 # parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk4/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_no_sn_n0.02_T1e7_rk2_plm_nocool/bin/")
-parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_no_sn_n0.02_T1e7_rk2_plm/bin/")
+# parentdir=("/scratch/gpfs/rm3395/sn_ti_build4/rundir/data_test_single_sn_n0.02_T1e7_nocool/bin/")
+parentdir=("/scratch/gpfs/rm3395/sn_ti_build4/rundir/data_n0.02_T1e7_H1.8C/bin/")
+# parentdir=("/scratch/gpfs/rm3395/sn_ti_build4/rundir/data_n0.32_T1e7_nocool/bin/")
 # parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_no_sn_n0.02_T1e7/bin/")
 # parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_no_sn_n0.02_T1e7_nocool/bin/")
 # parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test10_sn_n0.02_T1e7_nocool_momcorr/bin/")
@@ -112,7 +113,7 @@ markersize=2.
 colors=((230, 25, 75) , (60, 180, 75), (255, 225, 25), (0, 130, 200), (245, 130, 48), (145, 30, 180), (183, 58, 12), (240, 50, 230), (250, 190, 190), (6, 71, 24))
 colors=np.array(colors)/255.
 
-for filenumber in range(0,301):
+for filenumber in range(0,1001):
     fig,ax=plt.subplots()
     fig.set_size_inches(9.,9.)
     bin_filename=parentdir+prefix+str(filenumber).rjust(5, '0')+bin_suffix
