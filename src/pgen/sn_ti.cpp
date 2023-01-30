@@ -484,7 +484,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
 void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int n0 = pdata->nhist;
-  int nuser = 11;
+  int nuser = 3;
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -494,23 +494,12 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     exit(EXIT_FAILURE);
   }
   pdata->label[n0+0] = "E-int";
-  pdata->label[n0+1] = "Vcnm ";
-  pdata->label[n0+2] = "Vunm ";
-  pdata->label[n0+3] = "Vwnm ";
-  pdata->label[n0+4] = "Vhot ";
-  pdata->label[n0+5] = "Mcnm ";
-  pdata->label[n0+6] = "Munm ";
-  pdata->label[n0+7] = "Mwnm ";
-  pdata->label[n0+8] = "Mhot ";
-  pdata->label[n0+9] = "Coolr ";
-  pdata->label[n0+10]= "Heatr ";
+  pdata->label[n0+1] = "Coolr ";
+  pdata->label[n0+2]= "Heatr ";
   //pdata->label[n0+1] = "Mdot ";
   EOS_Data &eos = pm->pmb_pack->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gm1 = eos.gamma - 1.0;
-  Real T_cold = psn_ti.T_cold;
-  Real T_warm = psn_ti.T_warm;
-  Real T_hot = psn_ti.T_hot;
   // capture class variabels for kernel
   //auto &u0_ = pm->pmb_pack->phydro->u0;
   auto &w0 = pm->pmb_pack->phydro->w0;
@@ -571,15 +560,6 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       eint = w0(m,ITM,k,j,i)*dens/gm1;
     }
 
-    Real dv_cnm  = (temp<T_cold)? vol : 0.0;
-    Real dv_unm  = (temp>=T_cold && temp<T_warm)? vol : 0.0;
-    Real dv_wnm  = (temp>=T_warm && temp<T_hot)? vol : 0.0;
-    Real dv_hot  = (temp>=T_hot)? vol : 0.0;
-    Real dm_cnm = dv_cnm*dens;
-    Real dm_unm = dv_unm*dens;
-    Real dm_wnm = dv_wnm*dens;
-    Real dm_hot  = dv_hot*dens;
-
     // To calculate cooling rate
     Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
     Real cooling_rate =  dens * dens * lambda_cooling;
@@ -588,17 +568,9 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     // Hydro conserved variables:
     array_sum::GlobalSum hvars;
     hvars.the_array[0] = eint*vol;
-    hvars.the_array[1] = dv_cnm;
-    hvars.the_array[2] = dv_unm;
-    hvars.the_array[3] = dv_wnm;
-    hvars.the_array[4] = dv_hot;
-    hvars.the_array[5] = dm_cnm;
-    hvars.the_array[6] = dm_unm;
-    hvars.the_array[7] = dm_wnm;
-    hvars.the_array[8] = dm_hot;
-    hvars.the_array[9] = cooling_rate*vol;
+    hvars.the_array[1] = cooling_rate*vol;
     // The calculation below assumes that totvol=1.0 in code units
-    hvars.the_array[10]= heating_rate*vol;
+    hvars.the_array[2]= heating_rate*vol;
 
     // fill rest of the_array with zeros, if nhist < NHISTORY_VARIABLES
     for (int n=nuser; n<NREDUCTION_VARIABLES; ++n) {
