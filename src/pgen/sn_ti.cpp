@@ -37,12 +37,16 @@ struct pgen_sn_ti {
   Real T_warm;          // temperature cutoff for defining hot phase gas
   Real T_hot;           // temperature cutoff for defining hot phase gas
   bool cool_subc;       // toggle cooling subcycling on/off
+  bool use_temp_ceiling;       // toggle temperature ceiling on/off
+  Real T_ceiling;       // maximum allowed temperature in the system
+  // bool use_dens_ceiling;       // toggle density ceiling for cooling on/off
+  // Real dens_ceiling        // switch off cooling for when density exceeds this value
   Real hrate_sn;        // heating rate by supernovae
   Real hrate_euv;       // heating rate by extragalactic UV background
   Real e_sn;            // energy injected by a supernova
   Real m_sn;            // mass injected by a supernova
   Real r_sn;            // radius of injection by a single supernova
-  int  max_n_sn;          // maximum numbver of supernovae allowed in a single time step
+  int  max_n_sn;          // maximum number of supernovae allowed in a single time step
   // int64_t seed_sn;      // seed for obtaining injection point of supernova
   // int64_t seed_poisson; // seed for generating no of supernova using poisson distribution 
 };
@@ -52,6 +56,8 @@ void AddUserSrcs(Mesh *pm, const Real bdt);
 void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                 const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
+void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0);
 void UserHistOutput(HistoryData *pdata, Mesh *pm);
@@ -94,6 +100,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.T_warm = pin->GetOrAddReal("problem","temp_warm",71.0)/pmbp->punit->temperature_cgs();
   psn_ti.T_hot = pin->GetOrAddReal("problem","temp_hot",2.81e2)/pmbp->punit->temperature_cgs();
 
+  psn_ti.use_temp_ceiling = pin->GetOrAddBoolean("problem","use_temp_ceiling", false);
+  if (psn_ti.use_temp_ceiling) psn_ti.T_ceiling = pin->GetOrAddReal("problem","temp_ceiling", 1e9)/pmbp->punit->temperature_cgs();
   psn_ti.cool_subc = pin->GetOrAddBoolean("problem","cool_subc",false);
   psn_ti.ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
 
@@ -171,6 +179,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int i = (idx - m*nkji - k*nji - j*nx1) + is;
       k += ks;
       j += js;
+
       //use temperature in cgs unit
       Real lambda_cooling = ISMCoolFn(temp_cgs)/cooling_unit;
       Real gamma_heating = heating_rate/heating_unit;
@@ -187,9 +196,15 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   // TODO(@rajsekhar96) Add option to scan and store random number seeds for SN injection
     if (restart) return;
 
+
     // Set initial conditions
     par_for("pgen_sn_ti", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
+
+      // Real &x2min = size.d_view(m).x2min;
+      // Real &x2max = size.d_view(m).x2max;
+      // Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+      // u0(m,IDN,k,j,i) = rho_0*(x2v+0.6);
       u0(m,IDN,k,j,i) = rho_0;
       u0(m,IM1,k,j,i) = 0.0;
       u0(m,IM2,k,j,i) = 0.0;
@@ -226,6 +241,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
     //std::cout << "AddISMCooling" << std::endl;
     AddISMCooling(pm,bdt,u0,w0,eos_data);
   }
+  if (psn_ti.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
   AddSNHeating(pm,bdt,u0);
   // std::cout << "User srcs added" << std::endl;
   return;
@@ -335,6 +351,78 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                   << " nsubcycle_count=" << nsubcycle_count << std::endl;
       }
       std::cout << " Subcycling cooling implementation is active." << std::endl;
+    }
+  }
+  return;
+}
+
+
+//----------------------------------------------------------------------------------------
+//! \fn void SourceTerms::ApplyTempCeiling()
+//! \brief Set a temperature ceiling as specified in the input file.
+// NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
+void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data) {
+  auto pmy_pack = pm->pmb_pack;
+  auto &indcs = pm->mb_indcs;
+  int is = indcs.is, nx1 = indcs.nx1;
+  int js = indcs.js, nx2 = indcs.nx2;
+  int ks = indcs.ks, nx3 = indcs.nx3;
+  int nmb1 = pmy_pack->nmb_thispack - 1;
+  const int nmkji = (pmy_pack->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+  Real beta = bdt/pm->dt;
+  auto &eos = eos_data;
+  Real use_e = eos_data.use_e;
+  Real gamma = eos_data.gamma;
+  Real gm1 = gamma - 1.0;
+  Real temp_unit = pmy_pack->punit->temperature_cgs();
+  int nceiling_count=0;
+  Real T_ceiling_ = psn_ti.T_ceiling;
+  Kokkos::parallel_reduce("Temp_ceiling", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, int &sum) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+    Real dens=1.0, temp = 1.0, eint = 1.0; 
+    Real eint_ceiling = 1.0; Real deint = 0.0;
+    Real dTemp = 0.0; 
+    dens = w0(m,IDN,k,j,i);
+    if (use_e) {
+      temp = w0(m,IEN,k,j,i)/dens*gm1;
+      eint = w0(m,IEN,k,j,i);
+      if(temp>T_ceiling_) {
+        eint_ceiling = T_ceiling_ * dens/gm1;
+        deint = eint_ceiling - eint;
+        // Now update internal energy
+        u0(m,IEN,k,j,i) = eint + beta * deint; 
+      }
+    } else {
+      temp = w0(m,ITM,k,j,i);
+      eint = w0(m,ITM,k,j,i)*dens/gm1;
+      if(temp>T_ceiling_) {
+        dTemp = T_ceiling_ - temp;
+        temp = temp + beta * dTemp;
+        eint = temp * dens/gm1;
+        // Now update internal energy
+        u0(m,IEN,k,j,i) = eint; 
+      }
+    }
+  }, Kokkos::Sum<int>(nceiling_count));
+  // Can print a statement here if temperature ceiling is applied
+  #if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, &nceiling_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+#endif
+  if (global_variable::my_rank == 0) {
+    if (psn_ti.ndiag>0 && pm->ncycle % psn_ti.ndiag == 0) {
+      if (nceiling_count >0) {
+        std::cout << " Temperature ceiling implementation is active." << std::endl;
+        std::cout << " nceiling_count=" << nceiling_count << std::endl;
+      }
     }
   }
   return;
@@ -635,12 +723,12 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0) {
   //For testing
   // if(pm->ncycle<=10) n_sn=1;
   // n_sn=0;
-  // if(pm->ncycle==20) n_sn=1;
+  // if(pm->ncycle==1) n_sn=1;
   // else n_sn=0;
 
   // std::cout << "n_sn = " << n_sn << std::endl;
 
-  if(n_sn>0 && pm->ncycle>2){
+  if(n_sn>0 && pm->ncycle>0){
 
     // if(global_variable::my_rank == 0 && bdt==pm->dt) std::cout << "n_sn " << n_sn << " exp sn rate " << psn_ti.hrate_sn/psn_ti.e_sn << " expmean_n_sn in this time step " << expmean_n_sn << std::endl;
     if(global_variable::my_rank == 0 && bdt==pm->dt) std::cout << "n_sn " << n_sn << std::endl;
@@ -820,16 +908,19 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0) {
 
 
         if(rad<r_sn) {
-          Real dmass_inj = m_sn * dvol /totvol;
-          Real deint_inj = e_sn * dvol /totvol;
+          Real dmass_inj_per_cell = m_sn /totvol;
+          Real deint_inj_per_cell = e_sn /totvol;
           // printf("m_sn = %.20f\n", m_sn);
           // printf("e_sn = %.20f\n", e_sn);
-          // printf("dmass_inj = %.20f\n", dmass_inj);
-          // printf("deint_inj = %.20f\n", deint_inj);
+          // printf("i = %d\n", i);
+          // printf("j = %d\n", j);
+          // printf("k = %d\n", k);
+          // printf("dmass_inj_per_cell = %.20f\n", dmass_inj_per_cell);
+          // printf("deint_inj_per_cell = %.20f\n", deint_inj_per_cell);
           // Now update density and internal energy in the conservative variables
           
-          u0(m,IDN,k,j,i) += dmass_inj;
-          u0(m,IEN,k,j,i) += deint_inj;
+          u0(m,IDN,k,j,i) += dmass_inj_per_cell;
+          u0(m,IEN,k,j,i) += deint_inj_per_cell;
         }
       });
     } // end loop over n_sn
