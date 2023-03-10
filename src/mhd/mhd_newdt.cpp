@@ -165,6 +165,11 @@ TaskStatus MHD::NewTimeStep(Driver *pdriver, int stage) {
     psrc->NewTimeStep(w0, peos->eos_data);
   }
 
+  // compute user defined timestep
+  if (pmy_pack->pmesh->pgen->user_dt) {
+    (pmy_pack->pmesh->pgen->user_time_step_func)(pmy_pack->pmesh);
+  }
+
   return TaskStatus::complete;
 }
 } // namespace mhd

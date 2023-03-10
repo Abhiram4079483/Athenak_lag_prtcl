@@ -129,6 +129,10 @@ TaskStatus Hydro::NewTimeStep(Driver *pdriver, int stage) {
   if (psrc->source_terms_enabled) {
     psrc->NewTimeStep(w0, peos->eos_data);
   }
+  // compute user defined timestep
+  if (pmy_pack->pmesh->pgen->user_dt) {
+    (pmy_pack->pmesh->pgen->user_time_step_func)(pmy_pack->pmesh);
+  }
 
   return TaskStatus::complete;
 }
