@@ -170,6 +170,7 @@ def read_binary(filename):
     nx1 = int(get_from_header(header, '<meshblock>', 'nx1'))
     nx2 = int(get_from_header(header, '<meshblock>', 'nx2'))
     nx3 = int(get_from_header(header, '<meshblock>', 'nx3'))
+    nghost = int(get_from_header(header, '<mesh>', 'nghost'))
 
     x1min = float(get_from_header(header, '<mesh>', 'x1min'))
     x1max = float(get_from_header(header, '<mesh>', 'x1max'))
@@ -191,7 +192,7 @@ def read_binary(filename):
         mb_data[var] = []
 
     while fp.tell() < filesize:
-        mb_index.append(np.array(struct.unpack('@6i', fp.read(24))))
+        mb_index.append(np.array(struct.unpack('@6i', fp.read(24))) - nghost)
         nx1_out = (mb_index[mb_count][1] - mb_index[mb_count][0])+1
         nx2_out = (mb_index[mb_count][3] - mb_index[mb_count][2])+1
         nx3_out = (mb_index[mb_count][5] - mb_index[mb_count][4])+1
@@ -264,16 +265,27 @@ def write_athdf(filename, fdata, varsize_bytes=4, locsize_bytes=8):
     locfmt = '<f4' if locsize_bytes == 4 else '<f8'
     varfmt = '<f4' if varsize_bytes == 4 else '<f8'
 
+    # extract Mesh/MeshBlock parameters
     nmb = fdata['n_mbs']
+    Nx1 = fdata['Nx1']  # noqa: F841
+    Nx2 = fdata['Nx2']
+    Nx3 = fdata['Nx3']
     nx1 = fdata['nx1_mb']
     nx2 = fdata['nx2_mb']
     nx3 = fdata['nx3_mb']
     nx1_out = fdata['nx1_out_mb']
     nx2_out = fdata['nx2_out_mb']
     nx3_out = fdata['nx3_out_mb']
+
+    # check dimensionality/slicing
+    nx1_out = fdata['nx1_out_mb']
+    nx2_out = fdata['nx2_out_mb']
+    nx3_out = fdata['nx3_out_mb']
+    two_d = (Nx2 != 1 and Nx3 == 1)
+    three_d = (Nx3 != 1)
     x1slice = (nx1_out == 1)
-    x2slice = (nx2_out == 1)
-    x3slice = (nx3_out == 1)
+    x2slice = (nx2_out == 1 and (two_d or three_d))
+    x3slice = (nx3_out == 1 and three_d)
 
     # keep variable order but separate out magnetic field
     vars_without_b = [v for v in fdata['var_names'] if 'bcc' not in v]
