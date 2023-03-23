@@ -13,7 +13,6 @@ from matplotlib import rcParams
 
 import matplotlib as mpl
 mpl.use('Agg')
-import matplotlib.pyplot as plt
 import matplotlib.colors as clrs
 import pylab as plot
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
@@ -60,16 +59,10 @@ plt.rc('text', usetex=True)
 
 
 #units - from sn_ti.athinput
-# length_cgs  = 9.257032742886973e+20 # 0.3 kpc
-# length_cgs  = 3.0856775809623245e+21 # kpc
-length_cgs  = 1.2342710323849298e+22 # 4 kpc
-# length_cgs  = 6.171355162982735e+22 # 20 kpc
-# mass_cgs    = 8.1997697938328755e+37  # number density 0.1 cm^-3 when box size is 0.3 kpc
-# mass_cgs    = 3.036951775493658e+39  # number density 0.1 cm^-3 when box size is 1 kpc
-mass_cgs    = 1.943649136315941e+41  # number density 0.1 cm^-3 when box size is 4 kpc
-# mass_cgs    = 2.429561420394926e+43  # number density 0.1 cm^-3 when box size is 20 kpc
+kpc = 3.0856775809623245e+21 # in cm
+m0    = 3.036951775493658e+39  # number density 0.1 cm^-3 when box size is 1 kpc
 time_cgs    = 3.15576e+15            # 100 Myr
-vel_cgs=length_cgs/time_cgs
+# vel_cgs=length_cgs/time_cgs
 mu          = 0.6000317              # mean molecular weight
 gamma       = 1.66666666667   # gamma = C_p/C_v
 k_B=const.k_B.cgs.value
@@ -78,32 +71,6 @@ m_p=const.m_p.cgs.value
 
 
 run_label=('test run')
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_n0.32-T1e7-H100.0C/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_n0.02-T3e6-H1.8C/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_nocool/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk4_nocool/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk2_plm/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk4_nocool/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_single_sn_n0.02_T1e7_rk4/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build_della_gpu/rundir/data_n0.02_T1e7_multiNB/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build4/rundir/data_single_sn/bin/")
-parentdir=("/scratch/gpfs/rm3395/sn_ti_build4/rundir/data_n0.02_T3e6/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build4/rundir/data_n0.32_T1e7_nocool/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_no_sn_n0.02_T1e7/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test_no_sn_n0.02_T1e7_nocool/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test10_sn_n0.02_T1e7_nocool_momcorr/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test10_sn_n0.02_T1e7_momcorr/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_n0.02-T3e6-H1.8C-nocool/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test2/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build2/rundir/data_test-rk2/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build_della_gpu/rundir/data3/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build_della_gpu/rundir/data4_hc10/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build_della_gpu/rundir/data_n0.002-T3e6/bin/")
-
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build_della_gpu/rundir/256_n0.02-T1e7/bin/")
-# parentdir=("/scratch/gpfs/rm3395/sn_ti_build/256_rundir/data/bin/")
-#prefix_part='Turb_hdf5_part_'
 prefix='SN_Ti.hydro_w.'
 bin_suffix='.bin'
 hdf_suffix='.athdf'
@@ -120,6 +87,10 @@ parser = argparse.ArgumentParser(description='Tool to convert binary output file
 parser.add_argument('-parentdir', dest='parentdir', required=True, type=str, help='input directory name')
 parser.add_argument('-fstart', dest='fstart', required=True, type=int, help='starting file number')
 parser.add_argument('-fend', dest='fend', required=True, type=int, help='ending file number')
+parser.add_argument('-fstep', dest='fstep', required=False, type=int, help='steps between consecutive file numbers')
+parser.add_argument('-L0', dest='L0', required=True, type=float, help='size of box in kpc')
+parser.add_argument('-n0', dest='n0', required=True, type=float, help='number density in units of 0.01/cc')
+
 
 args = parser.parse_args()
 
@@ -131,9 +102,20 @@ else: fstart=0
 if (args.fend is not None): fend=args.fend
 else: fend=1
 
+if (args.fstep is not None): fstep=args.fstep
+else: fstep=1
+
+if (args.L0 is not None): 
+    length_cgs=args.L0*kpc
+    mass_cgs = m0*(args.L0)**3
+    vel_cgs=length_cgs/time_cgs
+
+if (args.n0 is not None): 
+    n0=args.n0
 
 
-for filenumber in range(fstart, fend):
+
+for filenumber in range(fstart, fend+1, fstep):
     fig,ax=plt.subplots(ncols=3, gridspec_kw = {'wspace':0.05, 'hspace':0.02})
     fig.set_size_inches(18.,9.)
     bin_filename=parentdir+prefix+str(filenumber).rjust(5, '0')+bin_suffix
@@ -215,7 +197,8 @@ for filenumber in range(fstart, fend):
     #Reshaping the dataset
 
 
-    dens_xslice_dset =dens[:,:, size_x1//2]  
+    dens_xslice_dset =dens[:,:, size_x1//2] 
+    dens_slice_prof_z = np.outer(np.average(dens_xslice_dset,axis=1), np.ones(dens_xslice_dset.shape[1])) 
     eint_xslice_dset =eint[:,:, size_x1//2]  
     temp_xslice_dset =temp[:,:, size_x1//2]  
     velx1_xslice_dset=velx1[:,:, size_x1//2] 
@@ -228,7 +211,7 @@ for filenumber in range(fstart, fend):
     ny=dens_xproj_dset.shape[1]
     nz=dens_xproj_dset.shape[0]
     y=np.linspace(-0.5, 0.5, ny)
-    z=np.linspace(-0.5, 0.5, nz)
+    z=np.linspace(-0.75, 0.75, nz)
 
     yv, zv = np.meshgrid(y , z)
 
@@ -236,26 +219,28 @@ for filenumber in range(fstart, fend):
     #p1=ax[0].pcolormesh(yv, zv, s_proj_dset, cmap=cmap_dens, vmin=-4.0, vmax=4.0)#+', $t=$'+time_string)
     #log10 density
     # plot_legend = ax.pcolormesh(yv, zv, np.log10(dens_xslice_dset), cmap=cmr.heat_r)#, vmin=np.log10(0.187), vmax=np.log10(0.194))#+', $t=$'+time_string)
-    p0 = ax[0].pcolormesh(yv, zv, np.log10(dens_xproj_dset), cmap=cmr.heat_r, vmin=-1.5, vmax=1.5)#+', $t=$'+time_string)
+    # p0 = ax[0].pcolormesh(yv, zv, np.log10(dens_xproj_dset), cmap=cmr.heat_r, vmin=-1.3+np.log10(n0), vmax=0.0+np.log10(n0))#+', $t=$'+time_string)
+    p0 = ax[0].pcolormesh(yv, zv, np.log10(dens_xproj_dset), cmap=cmr.heat_r)#+', $t=$'+time_string)
+    # p0 = ax[0].pcolormesh(yv, zv, np.log10(dens_xproj_dset), cmap=cmr.heat_r, vmin=-1.0, vmax=0.)#+', $t=$'+time_string)
     #plot projected velocities
     yq_step=ny//64
-    zq_step=nz//64
-    ax[0].quiver(yv[0:ny:yq_step,0:nz:zq_step],zv[0:ny:yq_step,0:nz:zq_step],velx2_xproj_dset[0:ny:yq_step,0:nz:zq_step],velx3_xproj_dset[0:ny:yq_step,0:nz:zq_step], color='darkcyan')
+    zq_step=nz//96
+    # ax[0].quiver(yv[0:ny:yq_step,0:nz:zq_step],zv[0:ny:yq_step,0:nz:zq_step],velx2_xproj_dset[0:ny:yq_step,0:nz:zq_step],velx3_xproj_dset[0:ny:yq_step,0:nz:zq_step], color='darkcyan')
     # p1 = ax[1].pcolormesh(yv, zv, np.log10(temp_xproj_dset), cmap=cmr.gothic, vmin=4.0, vmax=9.0)#+', $t=$'+time_string)
-    p1 = ax[1].pcolormesh(yv, zv, np.log10(dens_wt_temp_proj), cmap=cmr.gothic, vmin=4.0, vmax=9.0)#+', $t=$'+time_string)
-    p2 = ax[2].pcolormesh(yv, zv, np.log10(dens_xslice_dset), vmin=-2.0, vmax=2.0, cmap=cmr.iceburn_r)#+', $t=$'+time_string)
+    p1 = ax[1].pcolormesh(yv, zv, np.log10(dens_wt_temp_proj), cmap=cmr.gothic, vmin=4.0, vmax=8.0)#+', $t=$'+time_string)
+    p2 = ax[2].pcolormesh(yv, zv, np.log10(dens_xslice_dset/dens_slice_prof_z), vmin=-0.5, vmax=0.5, cmap=cmr.iceburn_r)#+', $t=$'+time_string)
     #plot slice velocities
-    ax[2].quiver(yv[0:ny:yq_step,0:nz:zq_step],zv[0:ny:yq_step,0:nz:zq_step],velx2_xslice_dset[0:ny:yq_step,0:nz:zq_step],velx3_xslice_dset[0:ny:yq_step,0:nz:zq_step], color='darkcyan')
+    ax[1].quiver(yv[0:nz:zq_step,0:ny:yq_step],zv[0:nz:zq_step,0:ny:yq_step],velx2_xslice_dset[0:nz:zq_step,0:ny:yq_step],velx3_xslice_dset[0:nz:zq_step,0:ny:yq_step], color='darkcyan')
     # print('min logT = ',np.min(np.log10(temp_xslice_dset)),'max logT = ',np.max(np.log10(temp_xslice_dset)))
     # plot_legend = ax.pcolormesh(yv, zv, np.log10(temp_xslice_dset), vmin=6.0, vmax=7.0, cmap=cmr.gothic)#+', $t=$'+time_string)
     # plot_legend = ax.pcolormesh(yv, zv, np.log10(dens_xslice_dset), cmap=cmr.gothic)#+', $t=$'+time_string)
     # plot_legend = ax.pcolormesh(yv, zv, np.log10(dens_xproj_dset/np.average(dens_xproj_dset)), cmap=cmr.iceburn)#, vmin=-1e-5, vmax=1e-5)#+', $t=$'+time_string)
     # plot_legend = ax.pcolormesh(yv, zv, np.log10(temp_xslice_dset), cmap=cmr.gothic)#+', $t=$'+time_string)
     # ax.quiver(yv[0:ny:yq_step,0:nz:zq_step],zv[0:ny:yq_step,0:nz:zq_step],velx2_xslice_dset[0:ny:yq_step,0:nz:zq_step],velx3_xslice_dset[0:ny:yq_step,0:nz:zq_step], color='darkcyan')
-    ax[0].set_xlim(-0.5,0.5), ax[0].set_ylim(-0.5,0.5)
+    ax[0].set_xlim(-0.5,0.5), ax[0].set_ylim(-0.75,0.75)
     ax[0].set_aspect('equal')
     ax[0].set_title('test run, $t = '+str(filenumber)+'~\mathrm{Myr}$',fontsize=18, x=0.5, y=0.9, fontweight='bold', bbox=dict(facecolor='white', edgecolor='none', boxstyle='round', alpha=0.8), zorder=4, color='black',pad=10.)
-    ax[0].tick_params(axis='both', which='both', bottom=False, top=False, left=False, right=False,labelbottom=False, labelleft=False)
+    ax[0].tick_params(axis='both', which='both', direction='in', bottom=True, top=True, left=True, right=True,labelbottom=False, labelleft=True)
     cbar0=fig.colorbar(p0, ax=ax[0], pad=0.1, aspect=15., orientation='horizontal', fraction=0.05)
     cbar0.ax.tick_params(axis='x', direction='out', labelsize=16)
     cbar0.set_label(r'$\log(\rho_x(y,z))$', fontsize=16)
@@ -264,16 +249,16 @@ for filenumber in range(fstart, fend):
     cbar1=fig.colorbar(p1, ax=ax[1], pad=0.1, aspect=15., orientation='horizontal', fraction=0.05)
     cbar1.ax.tick_params(axis='x', direction='out', labelsize=16)
     cbar1.set_label(r'$\log(T_x(y,z))$', fontsize=16)
-    ax[1].set_xlim(-0.5,0.5), ax[1].set_ylim(-0.5,0.5)
+    ax[1].set_xlim(-0.5,0.5), ax[1].set_ylim(-0.75,0.75)
     ax[1].set_xlabel('$y$', fontsize=18)
-    ax[1].tick_params(axis='both', which='both', bottom=False, top=False, left=False, right=False,labelbottom=False, labelleft=False)
+    ax[1].tick_params(axis='both', which='both', direction='in',  bottom=True, top=True, left=True, right=True,labelbottom=False, labelleft=False)
     ax[1].set_aspect('equal')
     cbar2=fig.colorbar(p2, ax=ax[2], pad=0.1, aspect=15., orientation='horizontal', fraction=0.05)
     cbar2.ax.tick_params(axis='x', direction='out', labelsize=16)
     cbar2.set_label(r'$\log(\rho_{x=0}(y,z))$', fontsize=16)
-    ax[2].set_xlim(-0.5,0.5), ax[2].set_ylim(-0.5,0.5)
+    ax[2].set_xlim(-0.5,0.5), ax[2].set_ylim(-0.75,0.75)
     ax[2].set_ylabel('$z$', fontsize=18)
-    ax[2].tick_params(axis='both', which='both', bottom=False, top=False, left=False, right=False,labelbottom=False, labelleft=False)
+    ax[2].tick_params(axis='both', which='both', direction='in', bottom=True, top=True, left=True, right=True,labelbottom=False, labelleft=False, labelright=True)
     ax[2].set_aspect('equal')
         #ax[i,0].set_ylabel('$y$', fontsize=18)
 
@@ -283,7 +268,7 @@ for filenumber in range(fstart, fend):
     # fig_filename='SN_ti_dens'+str(filenumber).rjust(4, '0')+'_xslice_plot.png'
     # fig_filename='SN_ti_temp'+str(filenumber).rjust(4, '0')+'_xslice_plot.png'
     fig_filename='SN_ti_'+str(filenumber).rjust(4, '0')+'_xproj_plot.png'
-    fig.savefig(parentdir+'movie_dir/'+fig_filename, dpi=100, pad_inches=0.09, bbox_inches='tight')
+    fig.savefig(parentdir+'movie_dir/'+fig_filename, dpi=150, pad_inches=0.09, bbox_inches='tight')
     # fig.savefig(parentdir+'movie_dir/'+'dark_'+fig_filename, dpi=350, pad_inches=0.09, bbox_inches='tight')
     fig.clf()
     plt.close('all')
