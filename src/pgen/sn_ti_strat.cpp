@@ -41,10 +41,10 @@ struct pgen_sn_ti {
   bool cool_subc;       // toggle cooling subcycling on/off
   Real cool_subfac;     // ratio between cooling time and dt used for time stepping
                         // - used in user time step function 
-  bool use_temp_ceiling;       // toggle temperature ceiling on/off
+  bool use_temp_ceiling;// toggle temperature ceiling on/off
   Real T_ceiling;       // maximum allowed temperature in the system
-  // bool use_dens_ceiling;       // toggle density ceiling for cooling on/off
-  // Real dens_ceiling        // switch off cooling for when density exceeds this value
+  bool use_dens_ceiling;// toggle density ceiling for cooling on/off
+  Real dens_ceiling;    // switch off cooling for when density exceeds this value
   Real H;               // scale height of density, pressure at t=0
   Real z_width;         // window function parameter
   Real z_lim;           // window function parameter
@@ -52,6 +52,7 @@ struct pgen_sn_ti {
   Real pres0;           // value of pressure at z=0, t=0
   Real hrate_sn;        // heating rate by supernovae
   Real hrate_euv;       // heating rate by extragalactic UV background
+  Real grav_acc;        // Acceleration due to gravity
   Real e_sn;            // energy injected by a supernova
   Real m_sn;            // mass injected by a supernova
   Real r_sn;            // radius of injection by a single supernova
@@ -118,6 +119,14 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   if (psn_ti.use_temp_ceiling) psn_ti.T_ceiling = pin->GetOrAddReal("problem","temp_ceiling", 1e9)/pmbp->punit->temperature_cgs();
   psn_ti.cool_subc = pin->GetOrAddBoolean("problem","cool_subc",false);
   psn_ti.cool_subfac = pin->GetOrAddReal("problem","cool_subfac", 1.0);
+  psn_ti.use_dens_ceiling = pin->GetOrAddBoolean("problem","use_dens_ceiling_cool", false);
+  if (psn_ti.use_dens_ceiling){
+    Real n0_ceiling = pin->GetOrAddReal("problem","n0_ceiling_cool", 20.0);
+    psn_ti.dens_ceiling = n0_ceiling*pmbp->punit->mu()*pmbp->punit->atomic_mass_unit_cgs/pmbp->punit->density_cgs();
+  }
+  else{
+    psn_ti.dens_ceiling = FLT_MAX;
+  } 
   psn_ti.ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
 
   Real number_density = pin->GetOrAddReal("problem", "n0", 0.1);
@@ -138,9 +147,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.H_sn = pin->GetOrAddReal("problem","H_sn",1.0); // scale height of supenovae injected
   psn_ti.max_n_sn = pin->GetOrAddInteger("problem","max_n_sn",800); // maximum allowed number of supernovae
   psn_ti.H = pin->GetOrAddReal("problem","H",1.0); // scale height of density and pressure
+  // Store the value of acceleration due to gravity locally
+  psn_ti.grav_acc = pin->GetOrAddReal("hydro","const_accel_val", -1.0); // scale height of density and pressure
 
   psn_ti.z_width = pin->GetOrAddReal("problem","z_width",0.15); // z_width of window function
-  psn_ti.z_lim = pin->GetOrAddReal("problem","z_lim",0.5); // z_lim beyond which window function is applied
+  psn_ti.z_lim = pin->GetOrAddReal("problem","z_lim",1.0); // z_lim beyond which window function is applied
   psn_ti.n_slabs = pin->GetOrAddInteger("problem","n_slabs", 6); // number of slabs along the z-axis into which supernovae are distributed
   // scan the seeds from the .athinput file
   // psn_ti.seed_poisson = pin->GetOrAddInteger("problem","seed_poisson",-1);
@@ -159,11 +170,14 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     int &nhydro = pmbp->phydro->nhydro;
     int &nscalars = pmbp->phydro->nscalars;
 
+    Real g_ratio = psn_ti.grav_acc/(pres_0/rho_0/psn_ti.H);
+
     // Print info
     if (global_variable::my_rank == 0) {
       std::cout << "============== Check Initialization ===============" << std::endl;
       std::cout << "  rho_0  (code) = " << rho_0  << std::endl;
       std::cout << "  pres_0 (code) = " << pres_0 << std::endl;
+      std::cout << "  g (code)/ (pres_0/rho_0/H) = " << g_ratio << std::endl;
       std::cout << "  mu = " << pmbp->punit->mu() << std::endl;
       std::cout << "  temperature (c.g.s) = " << temp_cgs << std::endl;
       std::cout << "  temperature (code) = " << temp_0 << std::endl;
@@ -294,6 +308,10 @@ void StratCoolTimeStep(Mesh *pm){
   Real z_lim = psn_ti.z_lim; // parameter for window function to be applied
   Real cool_subfactor = psn_ti.cool_subfac; // ratio between cooling time and dt used for time stepping
 
+  // For applying density ceiling
+  bool use_dens_ceiling = psn_ti.use_dens_ceiling;
+  Real dens_ceiling = psn_ti.dens_ceiling;
+
   // find smallest (e/cooling_rate) in each cell
   Kokkos::parallel_reduce("srcterms_cooling_newdt",
   Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
@@ -337,6 +355,8 @@ void StratCoolTimeStep(Mesh *pm){
     // Add the weighting function here - maybe have a boolean flag to switch it on
     Real cooling_heating = FLT_MIN + window_z * fabs(w0(m,IDN,k,j,i) *
                             (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating));
+
+    if(use_dens_ceiling && (w0(m,IDN,k,j,i) > dens_ceiling)) cooling_heating = FLT_MIN;
 
     min_dt = fmin((eint/cooling_heating), min_dt);
   }, Kokkos::Min<Real>(dtnew_loc));
@@ -427,6 +447,11 @@ void UserZBoundaryConditions(Mesh *pm) {
   auto H=psn_ti.H;
   auto rho_0=psn_ti.rho0;
   auto pres_0=psn_ti.pres0;
+  // Floor values
+  Real dfloor = eos.dfloor;
+  Real efloor = eos.pfloor/gm1;
+  Real g = psn_ti.grav_acc;
+  int ncycle = pm->ncycle;
   // Set x3-BCs on w0 if Meshblock face is at the edge of computational domain
   par_for("noinflow_hydro_x3", DevExeSpace(),0,(nmb-1),0,(nvar-1),0,(n2-1),0,(n1-1),
   KOKKOS_LAMBDA(int m, int n, int j, int i) {
@@ -436,15 +461,54 @@ void UserZBoundaryConditions(Mesh *pm) {
         Real &x3max = size.d_view(m).x3max;
         int nx3 = indcs.nx3;
         Real x3v = CellCenterX(-k-1, nx3, x3min, x3max);
+        
+        // For copying temperature across HSE BC (P/rho stays constant in the ghost cells)
+
+        Real dz = size.d_view(m).dx3;
+        // Real g = -(pres_0/rho_0/H);
+        Real PRES0 = w0_(m,IEN,ks-k,j,i) * gm1;
+        Real RHO0  = w0_(m,IDN,ks-k,j,i);
+        Real RHOp1 = w0_(m,IDN,ks-k+1,j,i);
+        Real PRESp1= w0_(m,IEN,ks-k+1,j,i) * gm1;
+        Real h = (- dz) * g * RHO0 / PRES0; // Negative sign since we are traversing along negative z direction
+        // However, since g is negative, the overall sign is positive.
+        Real P_boundary   = pres_0 * exp(-x3v/H);
+        Real Rho_boundary = rho_0  * exp(-x3v/H);
+        if (ncycle > 1)
+        {
+          P_boundary   = PRES0 * exp (h/H);
+          Rho_boundary = RHO0  * exp (h/H);
+        }
+        // Real h = (- dz) * g * RHO0 / PRES0; // Negative sign since we are traversing along negative z direction
+        // However, since g is negative, the overall sign is positive.
+
+        // Real P_boundary   = PRES0 * (1.0 + 2.0 * h / 3.0 - (RHOp1/RHO0) * h / 12.0) / ( 1.0 - 5.0 * h / 12.0);
+        // Real Rho_boundary =  RHO0 * (1.0 + 2.0 * h / 3.0 - (RHOp1/RHO0) * h / 12.0) / ( 1.0 - 5.0 * h / 12.0);
+
+        Real pres_ratio = P_boundary   / (pres_0 * exp (-x3v/H));
+        Real dens_ratio = Rho_boundary / (rho_0  * exp (-x3v/H));
+
+        // if(ncycle == 2 && k == 0) printf("Ratio of calculated/analytic pressures %.6f\n", pres_ratio);
+        // if(ncycle == 2 && k == 0) printf("Ratio of calculated/analytic densities %.6f\n", dens_ratio);
+
         // printf("-k-1= %d, x3v=%f\n", -k-1, x3v);
         if (n==(IVZ)) {
-          w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i));
+          // w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i));
+          w0_(m,n,ks-k-1,j,i) = 0.0;
         } 
         else if (n == (IDN)){
-          w0_(m,n,ks-k-1,j,i) = rho_0 * exp (-x3v/H);
+          // Constant density throughout the simulation
+          // w0_(m,n,ks-k-1,j,i) = rho_0 * exp (-x3v/H);
+          // This one maintains HSE equilibrium and copies the temperature to the boundary cell
+          w0_(m,n,ks-k-1,j,i) = fmax(Rho_boundary, dfloor);
+          // if (w0_(m,n,ks-k-1,j,i) == dfloor) printf("Warning, density floor implemented at inner x3.\n");
         }
         else if (n == (IEN)){
-          w0_(m,n,ks-k-1,j,i) = pres_0 * exp (-x3v/H) /gm1 ;
+          // This one maintains constant pressure throughout the simulation
+          //w0_(m,n,ks-k-1,j,i) = pres_0 * exp (-x3v/H) /gm1 ;
+          // This one maintains HSE equilibrium and copies the temperature to the boundary cell
+          w0_(m,n,ks-k-1,j,i) = fmax(P_boundary / gm1, efloor);
+          // if (w0_(m,n,ks-k-1,j,i) == efloor) printf("Warning, pressure floor implemented at inner x3.\n");
         }
         else {
           w0_(m,n,ks-k-1,j,i) = w0_(m,n,ks,j,i);
@@ -458,14 +522,52 @@ void UserZBoundaryConditions(Mesh *pm) {
         int nx3 = indcs.nx3;
         Real x3v = CellCenterX(ke-ks+k+1, nx3, x3min, x3max);
         // printf("ke-ks+k+1= %d, x3v=%f\n", ke-ks+k+1, x3v);
+
+        // For copying temperature across HSE BC (P/rho stays constant in the ghost cells)
+
+        Real dz = size.d_view(m).dx3;
+        // Real g = -(pres_0/rho_0/H);
+        Real PRES0 = w0_(m,IEN,ke+k,j,i) * gm1;
+        Real RHO0  = w0_(m,IDN,ke+k,j,i);
+        Real RHOm1 = w0_(m,IDN,ke+k-1,j,i);
+        Real PRESm1= w0_(m,IEN,ke+k-1,j,i) * gm1;
+        Real h = dz * g * RHO0 / PRES0; // Positive sign since we are traversing along positive z direction
+        Real P_boundary   = pres_0 * exp (-x3v/H);
+        Real Rho_boundary = rho_0  * exp (-x3v/H);
+        if(ncycle>1)
+        {
+          P_boundary   = PRES0 * exp (h/H);
+          Rho_boundary = RHO0  * exp (h/H);
+        }
+        // However, since g is negative, the overall sign is positive.
+        // Real h = dz * g * RHO0 / PRES0;
+        // Since g is negative, the overall sign of h is negative.
+        // we are solving eq (42) in Zingale etal 2002 for densp1 = rho_{+1}
+        // P_{+1} - P_{0}  =  g*delta/12 * (5 rho_{+1} + 8 rho_{0} - rho_{-1})
+        // were P_{+1} = P(rho_{+1}, T)
+        // Real P_boundary   = PRES0 * (1.0 + 2.0 * h / 3.0 - (RHOm1/RHO0) * h / 12.0) / ( 1.0 - 5.0 * h / 12.0);
+        // Real Rho_boundary =  RHO0 * (1.0 + 2.0 * h / 3.0 - (RHOm1/RHO0) * h / 12.0) / ( 1.0 - 5.0 * h / 12.0);
+        // Use constant density and pressure at upper z boundary
+
+        Real pres_ratio = P_boundary   / (pres_0 * exp (-x3v/H));
+        Real dens_ratio = Rho_boundary / (rho_0  * exp (-x3v/H));
+
+        // if(ncycle == 1 && k == 0) printf("Ratio of calculated/analytic pressures %.6f\n", pres_ratio);
+        // if(ncycle == 1 && k == 0) printf("Ratio of calculated/analytic densities %.6f\n", dens_ratio);
+
         if (n==(IVZ)) {
           w0_(m,n,ke+k+1,j,i) = fmax(0.0,w0_(m,n,ke,j,i));
+          // w0_(m,n,ke+k+1,j,i) = 0.0;
         }
         else if (n == (IDN)){
-          w0_(m,n,ke+k+1,j,i) = rho_0 * exp (-x3v/H);
+          // w0_(m,n,ke+k+1,j,i) = rho_0 * exp (-x3v/H);
+          w0_(m,n,ke+k+1,j,i) = fmax(Rho_boundary, dfloor);
+          // if (w0_(m,n,ke+k+1,j,i) == dfloor) printf("Warning, density floor implemented at outer x3.\n");
         }
         else if (n == (IEN)){
-          w0_(m,n,ke+k+1,j,i) = pres_0 * exp (-x3v/H) /gm1 ;
+          // w0_(m,n,ke+k+1,j,i) = pres_0 * exp (-x3v/H) /gm1 ;
+          w0_(m,n,ke+k+1,j,i) = fmax(P_boundary / gm1, efloor);
+          // if (w0_(m,n,ke+k+1,j,i) == efloor) printf("Warning, pressure floor implemented at outer x3.\n");
         }
         else {
           w0_(m,n,ke+k+1,j,i) = w0_(m,n,ke,j,i);
@@ -565,6 +667,10 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real z_width = psn_ti.z_width; // parameter for window function to be applied
   Real z_lim = psn_ti.z_lim; // parameter for window function to be applied
 
+  // For applying density ceiling
+  bool use_dens_ceiling = psn_ti.use_dens_ceiling;
+  Real dens_ceiling = psn_ti.dens_ceiling;
+
   int nsubcycle=0, nsubcycle_count=0;
   Kokkos::parallel_reduce("cooling", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, int &sum0, int &sum1) {
@@ -602,6 +708,10 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     while (sub_cycling) {
       Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
       Real cooling_heating =  window_z * dens * (dens * lambda_cooling - gamma_heating);
+
+      // Do not cool if density is above the density ceiling value
+      if(use_dens_ceiling && (w0(m,IDN,k,j,i) > dens_ceiling)) cooling_heating = FLT_MIN;
+      
       Real dt_cool = (eint/(FLT_MIN + fabs(cooling_heating)));
       Real bdt_cool = beta*cfl_no*dt_cool;
       if (bdt_now+bdt_cool<bdt) {
@@ -1377,7 +1487,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0) {
         
         u0(m,IM1,k,j,i) -= velx_corr*u0(m,IDN,k,j,i)*vol;
         u0(m,IM2,k,j,i) -= vely_corr*u0(m,IDN,k,j,i)*vol;
-        u0(m,IM3,k,j,i) -= velz_corr*u0(m,IDN,k,j,i)*vol;
+        // Do not correct for momentum in the z direction for stratified setup
+        // u0(m,IM3,k,j,i) -= velz_corr*u0(m,IDN,k,j,i)*vol;
 
         // if(m==0 && i==is && j==js && k==ks) printf("velx_corr = %.20f, vely_corr = %.20f, velz_corr = %.20f\n", velx_corr, vely_corr, velz_corr);
       });
