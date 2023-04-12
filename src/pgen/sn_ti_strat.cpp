@@ -14,7 +14,6 @@
 #include <string>
 #include <random>
 #include <iomanip>
-#include <Kokkos_Random.hpp>
 
 #include "athena.hpp"
 #include "parameter_input.hpp"
@@ -31,6 +30,9 @@
 #include "globals.hpp"
 #include "units/units.hpp"
 #include "utils/random.hpp"
+
+#include "turb_init.hpp"
+#include <Kokkos_Random.hpp>
 
 namespace {
 struct pgen_sn_ti {
@@ -270,6 +272,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         u0(m,n,k,j,i) = 0.0;
       }
     });
+    TurbulenceInit *pturb;
+    pturb = new TurbulenceInit("turb",pmbp, pin);
+    pturb->InitializeModes(1);
+    pturb->AddForcing(1);
+    delete pturb;
   }
 
   return;
@@ -407,9 +414,12 @@ void UserZBoundaryConditions(Mesh *pm) {
   int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
   // int &is = indcs.is;  int &ie  = indcs.ie;
   // int &js = indcs.js;  int &je  = indcs.je;
-  int &ks = indcs.ks;  int &ke  = indcs.ke;
+
   auto &mb_bcs = pm->pmb_pack->pmb->mb_bcs;
   auto &size = pm->pmb_pack->pmb->mb_size;
+
+  bool use_dens_ceiling = psn_ti.use_dens_ceiling;
+  Real dens_ceiling = psn_ti.dens_ceiling;
 
   // Select either Hydro or MHD
   DvceArray5D<Real> u0_, w0_;
@@ -422,6 +432,17 @@ void UserZBoundaryConditions(Mesh *pm) {
   }
   int nmb = pm->pmb_pack->nmb_thispack;
   int nvar = u0_.extent_int(1);
+
+
+  int is = indcs.is, nx1 = indcs.nx1;
+  int js = indcs.js, nx2 = indcs.nx2;
+  int ks = indcs.ks, nx3 = indcs.nx3;
+  int &ke  = indcs.ke;
+  const int nmji = nmb*nx2*nx1;
+  const int nji  = nx2*nx1;
+
+  Real min_dens = std::numeric_limits<Real>::max();
+  Real max_temp = std::numeric_limits<Real>::min();
 
   // x3-Boundary
   // ConsToPrim over all x3 ghost zones *and* at the innermost/outermost x3-active zones
@@ -444,15 +465,57 @@ void UserZBoundaryConditions(Mesh *pm) {
   // This needs to be changed for a MHD setup
   EOS_Data &eos = pm->pmb_pack->phydro->peos->eos_data; 
   auto gm1 = eos.gamma - 1.0;
+  Real use_e = eos.use_e;
   auto H=psn_ti.H;
   auto rho_0=psn_ti.rho0;
   auto pres_0=psn_ti.pres0;
+
   // Floor values
   Real dfloor = eos.dfloor;
+  Real tfloor = eos.tfloor;
   Real efloor = eos.pfloor/gm1;
   Real g = psn_ti.grav_acc;
   int ncycle = pm->ncycle;
   // Set x3-BCs on w0 if Meshblock face is at the edge of computational domain
+  // If density of all cells near the boundary is at density ceiling, then we set vz 
+  // at bottom boundary to diode. If not, we use zero v_z at bottom boundary.
+
+  // find smallest (e/cooling_rate) in each cell
+
+//   Kokkos::parallel_reduce("Checking density ceiling",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmji),
+//   KOKKOS_LAMBDA(const int &idx, Real &min_d, Real &max_T) {
+//     // compute m,k,j,i indices of thread and call function
+//     int m = (idx)/nji;
+//     int j = (idx - m*nji)/nx1;
+//     int i = (idx - m*nji - j*nx1) + is;
+//     j += js;
+
+//     // if (mb_bcs.d_view(m,BoundaryFace::inner_x3) == BoundaryFlag::user) {
+//     Real dens=1.0;
+//     dens = w0_(m,IDN,ks,j,i);
+//     min_d = fmin(dens, min_d);
+//     // printf("Min Density = %.6f\n", min_d);
+//     // }
+//     // temperature in cgs unit
+//     Real temp = 1.0;
+//     Real eint = 1.0;
+//     if (use_e) {
+//       temp = w0_(m,IEN,ks,j,i)/w0_(m,IDN,ks,j,i)*gm1;
+//     } else {
+//       temp = w0_(m,ITM,ks,j,i);
+//     }
+//     max_T = fmax(temp, max_T);
+
+//   }, Kokkos::Min<Real>(min_dens), Kokkos::Max<Real>(max_temp));
+     
+// #if MPI_PARALLEL_ENABLED
+//   MPI_Allreduce(MPI_IN_PLACE, &min_dens, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+//   MPI_Allreduce(MPI_IN_PLACE, &max_temp, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+// #endif
+
+  // std::cout << std::setprecision(16) << " min_d=" << min_dens << std::endl;
+
+
   par_for("noinflow_hydro_x3", DevExeSpace(),0,(nmb-1),0,(nvar-1),0,(n2-1),0,(n1-1),
   KOKKOS_LAMBDA(int m, int n, int j, int i) {
     if (mb_bcs.d_view(m,BoundaryFace::inner_x3) == BoundaryFlag::user) {
@@ -493,8 +556,21 @@ void UserZBoundaryConditions(Mesh *pm) {
 
         // printf("-k-1= %d, x3v=%f\n", -k-1, x3v);
         if (n==(IVZ)) {
-          // w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i));
-          w0_(m,n,ks-k-1,j,i) = 0.0;
+          Real temp = 1.0;
+          Real dens = w0_(m,IDN,ks,j,i);
+          if (use_e) {
+            temp = w0_(m,IEN,ks,j,i)/dens*gm1;
+          } else {
+            temp = w0_(m,ITM,ks,j,i);
+          }
+
+          if ((dens >= 0.9999 * dens_ceiling || temp <= 1.0001 * tfloor) && ncycle > 1) {
+          // if ((min_dens >= 0.9999 * dens_ceiling || max_temp <= 1.0001 * tfloor) && ncycle > 1) {
+            w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i)); 
+            // printf("Density ceiling diode activated, min_dens = %.6f, dens_ceiling=%.6f\n", dens, dens_ceiling);
+            // printf("Temperature floor diode activated, max_temp = %.6f, temp_floor=%.6f\n", temp, tfloor);
+          }
+          else w0_(m,n,ks-k-1,j,i) = 0.0;
         } 
         else if (n == (IDN)){
           // Constant density throughout the simulation
@@ -1049,8 +1125,10 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     Real lslabmin3 = lxmin3 + (lxmax3-lxmin3) * float(i_slab)/float(n_slabs); 
     Real lslabmax3 = lxmin3 + (lxmax3-lxmin3) * float(i_slab+1.0)/float(n_slabs);
     if(fabs(x3_slab) > z_lim){
-      Real abs_z = (fabs(x3_slab)/z_lim -1.0)/(z_width/(lxmax3-lxmin3));
-      window_z = exp(-abs_z*abs_z);
+      // Real abs_z = (fabs(x3_slab)/z_lim -1.0)/(z_width/(lxmax3-lxmin3));
+      // window_z = exp(-abs_z*abs_z);
+      // No supernovae near the boundaries
+      window_z = 0.0;
     }
     // Now apply the exponential distribution of the SN with appropriate normalisation factors
     // Also include the window funciton in this normalisation
