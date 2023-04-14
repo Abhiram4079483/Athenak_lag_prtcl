@@ -151,6 +151,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.H = pin->GetOrAddReal("problem","H",1.0); // scale height of density and pressure
   // Store the value of acceleration due to gravity locally
   psn_ti.grav_acc = pin->GetOrAddReal("hydro","const_accel_val", -1.0); // scale height of density and pressure
+  // scan the seeds from the .athinput file
+  int64_t seed_perturb = pin->GetOrAddInteger("problem","seed_perturb",-1);
+  Real sigma_perturb = pin->GetOrAddReal("problem","sigma_perturb",0.0);
 
   psn_ti.z_width = pin->GetOrAddReal("problem","z_width",0.15); // z_width of window function
   psn_ti.z_lim = pin->GetOrAddReal("problem","z_lim",1.0); // z_lim beyond which window function is applied
@@ -260,7 +263,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
-      u0(m,IDN,k,j,i) = rho_0 * exp (-x3v/H);
+      u0(m,IDN,k,j,i) = rho_0 * exp (-x3v/H) * (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb)));
       u0(m,IM1,k,j,i) = 0.0;
       u0(m,IM2,k,j,i) = 0.0;
       u0(m,IM3,k,j,i) = 0.0;
