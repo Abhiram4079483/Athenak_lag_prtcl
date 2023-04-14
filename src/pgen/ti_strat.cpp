@@ -134,7 +134,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptistrat.z_lim = pin->GetOrAddReal("problem","z_lim",0.5); // z_lim beyond which window function is applied
   ptistrat.grav_acc = pin->GetOrAddReal("hydro","const_accel_val", -1.0); // scale height of density and pressure
   // scan the seeds from the .athinput file
-  // ptistrat.seed_poisson = pin->GetOrAddInteger("problem","seed_poisson",-1);
+  int64_t seed_perturb = pin->GetOrAddInteger("problem","seed_perturb",-1);
+  Real sigma_perturb = pin->GetOrAddReal("problem","sigma_perturb",0.0);
 
   Real pres_0 = number_density*pmbp->punit->k_boltzmann_cgs*temp_cgs/pmbp->punit->pressure_cgs();
   ptistrat.pres0 = pres_0;
@@ -235,8 +236,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       Real &x3max = size.d_view(m).x3max;
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-      u0(m,IDN,k,j,i) = rho_0 * exp (-x3v/H);
+      // Seed some density perturbations
+      u0(m,IDN,k,j,i) = rho_0 * exp (-x3v/H) * (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb)));
       u0(m,IM1,k,j,i) = 0.0;
       u0(m,IM2,k,j,i) = 0.0;
       u0(m,IM3,k,j,i) = 0.0;
@@ -249,11 +250,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       }
     });
 
-    TurbulenceInit *pturb;
-    pturb = new TurbulenceInit("turb",pmbp, pin);
-    pturb->InitializeModes(1);
-    pturb->AddForcing(1);
-    delete pturb;
+    // TurbulenceInit *pturb;
+    // pturb = new TurbulenceInit("turb",pmbp, pin);
+    // pturb->InitializeModes(1);
+    // pturb->AddForcing(1);
+    // delete pturb;
   }
 
   return;
