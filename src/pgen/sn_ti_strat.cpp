@@ -263,7 +263,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
-      u0(m,IDN,k,j,i) = rho_0 * exp (-x3v/H) * (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb)));
+      u0(m,IDN,k,j,i) = rho_0 * exp (-x3v/H);
+      if(sigma_perturb > FLT_MIN){
+        u0(m,IDN,k,j,i) *= (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb)));
+      } 
       u0(m,IM1,k,j,i) = 0.0;
       u0(m,IM2,k,j,i) = 0.0;
       u0(m,IM3,k,j,i) = 0.0;
@@ -275,11 +278,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         u0(m,n,k,j,i) = 0.0;
       }
     });
-    TurbulenceInit *pturb;
-    pturb = new TurbulenceInit("turb",pmbp, pin);
-    pturb->InitializeModes(1);
-    pturb->AddForcing(1);
-    delete pturb;
+    // TurbulenceInit *pturb;
+    // pturb = new TurbulenceInit("turb",pmbp, pin);
+    // pturb->InitializeModes(1);
+    // pturb->AddForcing(1);
+    // delete pturb;
   }
 
   return;
