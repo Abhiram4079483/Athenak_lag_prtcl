@@ -1,0 +1,144 @@
+# AthenaXXX input file for hydro turbulence
+
+<comment>
+problem   = sn_ti
+
+<job>
+basename  = SN_Ti        # problem ID: basename of output filenames
+
+<mesh>
+nghost    = 3         # Number of ghost cells
+nx1       = 256       # Number of zones in X1-direction
+x1min     = -0.5      # minimum value of X1
+x1max     = 0.5       # maximum value of X1
+ix1_bc    = periodic  # Inner-X1 boundary condition flag
+ox1_bc    = periodic  # Outer-X1 boundary condition flag
+
+nx2       = 256       # Number of zones in X2-direction
+x2min     = -0.5      # minimum value of X2
+x2max     = 0.5       # maximum value of X2
+ix2_bc    = periodic  # Inner-X2 boundary condition flag
+ox2_bc    = periodic  # Outer-X2 boundary condition flag
+
+nx3       = 384       # Number of zones in X3-direction
+x3min     = -0.75     # minimum value of X3
+x3max     = 0.75      # maximum value of X3
+ix3_bc    = user      # Inner-X3 boundary condition flag
+ox3_bc    = user      # Outer-X3 boundary condition flag
+
+<meshblock>
+nx1       = 256        # Number of cells in each MeshBlock, X1-dir
+nx2       = 128        # Number of cells in each MeshBlock, X2-dir
+nx3       = 64         # Number of cells in each MeshBlock, X3-dir
+
+<time>
+evolution  = dynamic  # dynamic/kinematic/static
+integrator = rk2      # time integration algorithm
+cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
+# nlim       = 100      # cycle limit
+tlim       = 30.0#30.0     # time limit
+ndiag      = 1        # cycles between diagostic output
+
+<hydro>
+eos         = ideal   # EOS type
+reconstruct = plm    # spatial reconstruction method
+rsolver     = hllc    # Riemann-solver to be used
+gamma       = 1.66666666667   # gamma = C_p/C_v
+nscalars    = 0       # number of passive scalars in hydro
+ism_cooling = false   # turn on ism cooling
+hrate       = 0.      # ism heating rate
+# hrate       = 5e-26   # ism heating rate
+# conductivity = 0.24  # isotropic thermal conductivity, 1e7 in cgs
+# conductivity = 0.01  # isotropic thermal conductivity, 1e7 in cgs
+conductivity = 0.0  # isotropic thermal conductivity, 9.68e4 in cgs
+#cond_ceiling = 1e10 #ceiling of conductivity
+#sat_hflux   = false     # saturation of heat flux
+fofc       = true       # first-order flux correction
+
+dfloor      = 1e-6    # density floor
+pfloor      = 4e-4    # pressure floor
+# tfloor      = 25.     # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 0.3 kpc and 100 Myr
+# tfloor      = 9.12    # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 0.5 kpc and 100 Myr
+tfloor      = 2.28    # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 1.0 kpc and 100 Myr
+# tfloor      = 0.142   # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 4.0 kpc and 100 Myr
+
+# for gravity
+const_accel       = true
+const_accel_val   = -72.466 # For this problem, g = c_s^2/(gamma*H)
+const_accel_dir   = 3 # direction of acceleration due to gravity
+
+# for turbulent forcing (currently doesn't work well)
+# <turb> 
+# nlow       = 1      # klow for turbulence energy injection
+# nhigh      = 3      # khigh for trbulence energy injection
+# turb_flag  = 1      # for decaying turbulence
+# turb_count = 2      # we shall inject turbulence in first turb_count time steps only
+# dedt       = 1000.0 # energy injection rate (u**3/2L)
+# expo       = 5./3.  # power-law exponent for isotropic driving
+# seed       = 280496 # seed for turbulence field generation
+# tcorr      = 0.05   # correlation time for turbulence generator, set similar to t_eddy
+
+<units>
+# length_cgs  = 9.257032742886973e+20 # 0.3 kpc
+# length_cgs  = 1.5428387904811623e+21 # 0.5 kpc
+length_cgs  = 3.0856775809623245e+21 # kpc
+# length_cgs  = 1.2342710323849298e+22 # 4 kpc
+# mass_cgs    = 8.1997697938328755e+37  # number density 0.1 cm^-3 when box size is 0.3 kpc
+# mass_cgs    =   3.7961897193670725e+38 # number density 0.1 cm^-3 when box size is 0.5 kpc
+mass_cgs    = 3.036951775493658e+39  # number density 0.1 cm^-3 when box size is 1 kpc
+# mass_cgs    = 1.943649136315941e+41  # number density 0.1 cm^-3 when box size is 4 kpc
+time_cgs    = 3.15576e+15            # 100 Myr
+mu          = 0.6000317               # mean molecular weight
+
+<problem>
+temp        = 3e6          # initial temperature in Kelvin
+temp_cold   = 15848.93192  # temperature of cold gas, 10^4.2K
+temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
+use_temp_ceiling = true    # switch on use of a ceiling for temperature
+temp_ceiling  = 1e8        # value of temperature ceiling
+n0          = 0.08         # initial density of ambient gas in particles per cc
+e_sn        = 1.0e51       # energy of individual SN event in ergs
+m_sn        = 1.0          # mass injected by each SN event in units of solar mass
+r_sn        = 36.0         # injection radius in pc
+max_n_sn    = 1000         # max number of supernovae allowed per time step
+hc_ratio    = 1.0          # ratio between inital heating and cooling rate
+hrate       = 0.0          # density dependent heating rate (due to EUV?)
+cool_subc   = true         # turn on cooling with subcycling
+cool_subfac = 1.0          # ratio between cooling time and dt used for time stepping
+user_srcs   = true         # turn on user source terms
+ndiag       = 25           # diagnostic information
+user_hist   = true         # user history output
+H           = 6.0          # density and pressure scale height in units of box size
+H_sn        = 3.0          # scale height of stellar/supernovae distribution function in units of box size
+n_slabs     = 24           # In each z-slab the mean no of supernovae is the same - should be less than nx3, should divide nx3
+z_lim       = 0.5          # limit of domain inside which we analyse our simulation outputs
+z_width     = 15.0         # width of the region inside which we smoothly decay the window function
+user_dt     = true         # use user-defined time-step function (in this case it accounts for cooling)
+use_dens_ceiling_cool = true # switch on using density ceiling for the cooling function
+n0_ceiling_cool = 100.0    # value of n0 in particles per cc, above which we set cooling to zero
+seed_perturb = 280496      # random number seed for density fluctuations
+sigma_perturb = 0.0        # amplitude of initial relative density fluctuations
+use_equ_heating = true     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
+equ_heat_cycle  = 10       # equilibrium heating rate updated every ncycles
+equ_thot_only  = true      # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
+heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heating
+<output1>
+file_type   = hst        # history data dump
+data_format = %12.15e     # Optional data format string
+# dt          = 0.01       # time increment between outputs
+dcycle      = 1          # cycle increment between outputs
+
+<output2>
+file_type   = log        # diagnostic data
+dcycle      = 1          # cycle increment between outputs
+
+<output3>
+file_type   = bin        # binary data dump
+variable    = hydro_w    # variables to be output
+# dcycle      = 100          # cycle increment between outputs
+dt         = 0.01        # time increment between outputs
+
+<output4>
+file_type   = rst        # restart data dump
+# dt          = 0.1        # time increment between outputs
+dcycle      = 12500          # cycle increment between outputs
