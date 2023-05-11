@@ -107,7 +107,7 @@ cool_subc   = true         # turn on cooling with subcycling
 cool_subfac = 1.0          # ratio between cooling time and dt used for time stepping
 user_srcs   = true         # turn on user source terms
 ndiag       = 25           # diagnostic information
-user_hist   = true         # user history output
+user_hist   = false        # user history output - develop this function later
 H           = 6.0          # density and pressure scale height in units of box size
 H_sn        = 3.0          # scale height of stellar/supernovae distribution function in units of box size
 n_slabs     = 24           # In each z-slab the mean no of supernovae is the same - should be less than nx3, should divide nx3
@@ -122,6 +122,9 @@ use_equ_heating = true     # switch on/off equilibrium heating, which balances t
 equ_heat_cycle  = 10       # equilibrium heating rate updated every ncycles
 equ_thot_only  = true      # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
 heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heating
+use_equ_heat_ceiling = true# Ceiling on maximum heating rate due to equilibrium heating
+equ_ceiling_factor = 10.0  # Ratio between maximum equlibrium heating rate and initial cooling rate
+
 <output1>
 file_type   = hst        # history data dump
 data_format = %12.15e     # Optional data format string
