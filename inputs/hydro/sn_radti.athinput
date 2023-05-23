@@ -37,13 +37,13 @@ nx3       = 32        # Number of cells in each MeshBlock, X3-dir
 refinement = static    # type of refinement
 
 <refinement1>
-level = 8
-x1min = -0.0625 # refine the low entropy core - effective resolution is 1024^3 here
-x1max = 0.0625
-x2min = -0.0625
-x2max = 0.0625
-x3min = -0.0625
-x3max = 0.0625
+level = 5
+x1min = -2.0 # refine the low entropy core - effective resolution is 8 pc here
+x1max = 2.0
+x2min = -2.0
+x2max = 2.0
+x3min = -2.0
+x3max = 2.0
 
 <time>
 evolution  = dynamic  # dynamic/kinematic/static
@@ -51,7 +51,7 @@ integrator = rk2      # time integration algorithm
 cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
 nlim       = -1      # cycle limit
 tlim       = 30.0    # time limit - 3 Gyr
-ndiag      = 1       # cycles between diagnostic output
+ndiag      = 20       # cycles between diagnostic output
 
 <hydro>
 eos         = ideal   # EOS type
@@ -111,7 +111,7 @@ temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
 use_temp_ceiling = true    # switch on use of a ceiling for temperature
 temp_ceiling  = 1e8        # value of temperature ceiling
 user_srcs   = true         # turn on user source terms
-ndiag       = 25           # diagnostic information
+ndiag       = 20           # diagnostic information
 user_hist   = true         # user history output
 hrate       = 0.0          # density dependent heating rate (due to EUV?)
 bins_heat   = 24           # In each radial-slab the mean no of supernovae is the same - should be less than nx3, should divide nx3
@@ -132,11 +132,12 @@ xi_entry    = 1.1          # power law of entropy
 # Parameters for boundary conditions 
 sink_n0     = 5e-3         # density of sink cells
 sink_temp   = 1584.9       # Tcold/10 
-r_in        = 0.03         # inner radius: 30.0 pc
-rb_out      = 32.0         # user outer boundary for fixed boundary condition
+r_in        = 0.00         # inner radius: 0.0 pc
+rb_out      = 32.0         # 32 kpc - user outer boundary for fixed boundary condition
+rb_in       = 0.10         # 100 pc - user inner boundary for fixed boundary condition
 
 # SN heating parameters
-use_sn_heating = true      # switch sn heating on/off
+use_sn_heating = true     # switch sn heating on/off
 e_sn        = 1.0e51       # energy of individual SN event in ergs
 m_sn        = 1.0          # mass injected by each SN event in units of solar mass
 r_sn_inner  = 30.0         # injection radius in pc
@@ -149,18 +150,18 @@ sn1a_per_m_star = 4.4e2    # SN1a rate (per Myr) per stellar mass (normalisation
 #parameters for the user-defined cooling function
 cool_subc   = true         # turn on cooling with subcycling
 cool_subfac = 1.0          # ratio between cooling time and dt used for time stepping
-user_dt     = false         # use user-defined time-step function (in this case it accounts for cooling)
+user_dt     = true         # use user-defined time-step function (in this case it accounts for cooling)
 use_dens_ceiling_cool = true # switch on using density ceiling for the cooling function
 n0_ceiling_cool = 100.0    # value of n0 in particles per cc, above which we set cooling to zero
 
 # equilibrium heating parameters
-use_equ_heating = false     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
+use_equ_heating = true     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
 equ_heat_cycle  = 1        # equilibrium heating rate updated every ncycles
 equ_thot_only  = true      # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
 heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heating
 use_equ_heat_ceiling = true# Ceiling on maximum heating rate due to equilibrium heating
 equ_ceiling_factor = 10.0  # Ratio between maximum equlibrium heating rate and initial cooling rate
-rmin_heat   = 0.03         # minimum radius of heating region in kpc
+rmin_heat   = 0.10         # minimum radius of heating region in kpc
 rmax_heat   = 32.0         # maximum radius of heating region in kpc
 # We may make use of the following parameters
 heat_beg_time = 5.0        # beginning time of imposing global heating
@@ -183,16 +184,36 @@ dcycle      = 1            # cycle increment between outputs
 
 <output2>
 file_type   = log         # diagnostic data
-dcycle      = 1           # cycle increment between outputs
+dcycle      = 20          # cycle increment between outputs
 
 <output3>
 file_type   = bin         # binary data dump
 variable    = hydro_w     # variables to be output
 # dcycle      = 50       # cycle increment between outputs
-dt          = 0.001         # time increment between outputs
-# dt          = 0.01         # time increment between outputs
+dt          = 0.01         # time increment between outputs
 
 <output4>
 file_type   = rst         # restart data dump
 # dt          = 0.1       # time increment between outputs
-dcycle      = 12500       # cycle increment between outputs
+dcycle      = 3200       # cycle increment between outputs
+
+<output5>
+file_type  = bin            # Binary data dump
+slice_x1   = 0.0            # slice in X1 plane
+id         = slice_x1       # output id tag
+variable   = hydro_w  # variables to be output
+dt         = 0.001          # time increment between outputs
+
+<output6>
+file_type  = bin            # Binary data dump
+slice_x2   = 0.0            # slice in X2 plane
+id         = slice_x2       # output id tag
+variable   = hydro_w  # variables to be output
+dt         = 0.001          # time increment between outputs
+
+<output7>
+file_type  = bin            # Binary data dump
+slice_x3   = 0.0            # slice in X3 plane
+id         = slice_x3       # output id tag
+variable   = hydro_w  # variables to be output
+dt         = 0.001          # time increment between outputs
