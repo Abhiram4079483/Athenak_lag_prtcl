@@ -314,7 +314,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     psn_ti.heat_cycle = pin->GetOrAddInteger("problem","equ_heat_cycle", 10); // number of cycles in which we update the equilibrium heating rate
     psn_ti.equ_thot_only = pin->GetOrAddBoolean("problem","equ_thot_only", false); // Not implemented yet Equilibrium heating will only balance cooling of hot gas
     psn_ti.use_hc_equheat = pin->GetOrAddBoolean("problem","use_hc_equheat", false); // Equilibrium heating will be set to a fraction of net cooling of gas
-    psn_ti.hc_equheat = pin->GetOrAddReal("problem","hc_equheat", 0.0); // Equilibrium heating will be set to a fraction of net cooling of gas
+    psn_ti.hc_equheat = pin->GetOrAddReal("problem","hc_equheat", 1.0); // Equilibrium heating will be set to a fraction of net cooling of gas
     psn_ti.heat_weight = pin->GetOrAddInteger("problem","heat_weight",1); // 1 for density-weighted heating, 0 for volume heating
     psn_ti.use_equ_heat_ceiling = pin->GetOrAddBoolean("problem","use_equ_heat_ceiling", false); // Ceiling on maximum heating rate due to equilibrium heating 
     if (psn_ti.use_equ_heat_ceiling) equ_ceiling_factor = pin->GetOrAddReal("problem","equ_ceiling_factor",10.0); // Ratio between maximum equlibrium heating rate and initial cooling rate
@@ -1909,6 +1909,10 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real q_equ_tot = 0.0; // to calculate total equilibrium heating rate
   Real q_sn_tot = 0.0; // to calculate total SN1a heating rate
   auto &logcoolarr = psn_ti.logcooling_arr;
+  int tot_n_sn = 0; 
+
+  bool use_hc_equheat = psn_ti.use_hc_equheat;
+  Real hc_equheat = psn_ti.hc_equheat;
 
   // For calculating SN injection rate (so that we can implement heating balancing cooling)
   // Variables for storing the locations of supernovae
@@ -1922,9 +1926,6 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real rstar = psn_ti.r_star;
   Real e_sn  = psn_ti.e_sn;
 
-
-  bool use_hc_equheat = psn_ti.use_hc_equheat;
-  Real hc_equheat = psn_ti.hc_equheat;
 
   if (pm->ncycle % psn_ti.heat_cycle == 0) {
 
@@ -2027,7 +2028,6 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     logcoolarr.template sync<DevExeSpace>();
 
     Real ratio_slab = pow((rbout/r_min), 1./(bins_heat+1.));
-    int tot_n_sn = 0; 
     for(int i_slab = 0; i_slab < bins_heat; i_slab ++){
 
       // Real rad_slab = r_min * pow(ratio_slab, i_slab+0.5);
@@ -2037,8 +2037,6 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
       Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
       Real mstar_enclosed = mstar_upp - mstar_low;
-
-      // Edited till here 5 May 2023
 
       Real expmean_n_sn = mstar_enclosed*psn_ti.sn1a_per_m_star*pm->dt;
       int64_t seed_sn_ = -pm->ncycle-1; // seed for generating SN
