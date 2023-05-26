@@ -164,7 +164,8 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
-void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0);
+void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddMdotHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
@@ -672,7 +673,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   }
   if (psn_ti.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
 
-  if (psn_ti.use_sn_heating) AddSNHeating(pm,bdt,u0);
+  if (psn_ti.use_sn_heating) AddSNHeating(pm,bdt,u0,w0,eos_data);
   // std::cout << "User srcs added" << std::endl;
   if (psn_ti.use_equ_heating) AddEquHeating(pm,bdt,u0,w0,eos_data);
 
@@ -1568,7 +1569,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 //! \fn void SourceTerms::AddSNHeating()
 //! \brief Add SN heating source terms using randomly generated injection points.
 // NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
-void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0) {
+void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data){
   auto pmbp = pm->pmb_pack;
   auto &indcs = pm->mb_indcs;
   auto &size = pmbp->pmb->mb_size;
@@ -1787,7 +1789,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0) {
             Real dmass_inj_per_cell = m_sn /totvol;
             Real deint_inj_per_cell = e_sn /totvol;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
-            u0(m,IEN,k,j,i) += deint_inj_per_cell;
+            u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
           }
         });
       } // end loop over n_sn
