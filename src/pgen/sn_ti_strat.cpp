@@ -311,9 +311,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
       Real rho_z = rho_0 * exp (-x3v/H);
+      // Real pres_z = pres_0 * exp (-x3v/H);
       if(sigma_perturb > FLT_MIN){
         rho_z *= (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb_loc)));
       } 
+      // Real temp_z = pres_z/rho_z; // In code units
+      // Real temp_cgs_z = temp_z * temp_unit;
       //use temperature in cgs unit
       Real lambda_cooling = ISMCoolFn(temp_cgs)/cooling_unit;
       // lambda_cooling *= exp(-1.0e1*pow(tfloor/temp_0,4.0));
@@ -1959,6 +1962,7 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   auto &eos = eos_data;
   Real use_e = eos_data.use_e;
   Real gamma = eos_data.gamma;
+  Real tfloor = eos_data.tfloor;
   Real gm1 = gamma - 1.0;
 
   Real hrate_sn = psn_ti.hrate_sn;
@@ -1973,6 +1977,8 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real max_mass_scale_factor = psn_ti.max_mass_scale_factor;
   Real z_lim   = psn_ti.z_lim; // parameter for window function to be applied
   Real H = psn_ti.H; // Scale height of density and pressure
+  Real T_hot = psn_ti.T_hot; // hot gas temperature threshold
+  bool thot_only = psn_ti.equ_thot_only; // only add gas with temperature above thot
 
 
   if(hc_ratio<=0.0) return;
@@ -2016,15 +2022,25 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
       
       dens = w0(m,IDN,k,j,i);
-      if (use_e) eint = w0(m,IEN,k,j,i);
+      if (use_e) {
+        eint = w0(m,IEN,k,j,i);
+        temp = eint*gm1/dens;
+      }
       else {
         temp = w0(m,ITM,k,j,i);
-        eint = w0(m,ITM,k,j,i)*dens/gm1;
+        eint = temp*dens/gm1;
       }
-      if(scale_factor > 1.0) {
+      if(scale_factor > 1.0 && temp > tfloor) {
         Real ddens = dens * (scale_factor - 1.0);
-        Real dekin = ddens * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i))); 
         Real deint = eint * (scale_factor - 1.0); 
+        if (thot_only){
+          // apply a soft window such that we only add hot gas mass
+          ddens *= exp(-1.0e1*pow(T_hot/temp,4.0));
+          deint *= exp(-1.0e1*pow(T_hot/temp,4.0));
+        } 
+        Real dekin = ddens * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i))); 
+
+
         // Now update density and internal energy
         u0(m,IDN,k,j,i) += beta * ddens;
         u0(m,IEN,k,j,i) += beta * (deint + dekin);
@@ -2045,7 +2061,7 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       std::cout << "qcool_tot =  " << q_cool_tot_inn << " qcool_target_inn = " <<  q_cool_tot_target_inn  << std::endl;
       if (mass_added>0.) {
         std::cout << "scale factor =  " << scale_factor    << std::endl;
-        std::cout << "mass added =  " << mass_added << "eint added =  " << eint_added << " fraction = " << mass_added/tot_mass  << std::endl;
+        std::cout << "mass added =  " << mass_added << " eint added =  " << eint_added << " fraction = " << mass_added/tot_mass  << std::endl;
       }
     }
   }
