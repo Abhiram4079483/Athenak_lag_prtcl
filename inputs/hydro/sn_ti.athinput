@@ -64,7 +64,7 @@ tfloor      = 2.28    # temperature floor in code units, = 10^4.2 K, scales with
 
 # for gravity
 const_accel       = true
-const_accel_val   = -72.466 # For this problem, g = c_s^2/(gamma*H)
+const_accel_val   = -434.79889201273977 # For this problem, g = c_s^2/(gamma*H)
 const_accel_dir   = 3 # direction of acceleration due to gravity
 
 # for turbulent forcing (currently doesn't work well)
@@ -93,6 +93,7 @@ mu          = 0.6000317               # mean molecular weight
 <problem>
 temp        = 3e6          # initial temperature in Kelvin
 temp_cold   = 15848.93192  # temperature of cold gas, 10^4.2K
+# temp_hot    = 1e6          # temperature of hot gas, 1e6K
 temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
 use_temp_ceiling = true    # switch on use of a ceiling for temperature
 temp_ceiling  = 1e8        # value of temperature ceiling
@@ -108,8 +109,8 @@ cool_subfac = 1.0          # ratio between cooling time and dt used for time ste
 user_srcs   = true         # turn on user source terms
 ndiag       = 50           # diagnostic information
 user_hist   = true         # user history output
-H           = 6.0          # density and pressure scale height in units of box size
-H_sn        = 3.0          # scale height of stellar/supernovae distribution function in units of box size
+H           = 1.0          # density and pressure scale height in units of box size
+H_sn        = 0.5          # scale height of stellar/supernovae distribution function in units of box size
 n_slabs     = 24           # In each z-slab the mean no of supernovae is the same - should be less than nx3, should divide nx3
 z_lim       = 0.5          # limit of domain inside which we analyse our simulation outputs
 z_width     = 15.0         # width of the region inside which we smoothly decay the window function
@@ -119,12 +120,15 @@ n0_ceiling_cool = 100.0    # value of n0 in particles per cc, above which we set
 seed_perturb = 280496      # random number seed for density fluctuations
 sigma_perturb = 0.20       # amplitude of initial relative density fluctuations
 use_equ_heating = true     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
-equ_heat_cycle  = 1        # equilibrium heating rate updated every ncycles
-equ_thot_only  = false     # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
+equ_heat_cycle  = 1       # equilibrium heating rate updated every ncycles
+equ_thot_only  = true     # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
 heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heating
 use_equ_heat_ceiling = true# Ceiling on maximum heating rate due to equilibrium heating
 equ_ceiling_factor = 1000.0# Ratio between maximum equlibrium heating rate and initial cooling rate
 const_ratio_equ_heating = true # Sets equ_heating to cooling*(1-hc_ratio) after each update
+use_mass_increase = true   # increase mass in each cell so as to balance the net cooling
+max_mass_scale_factor = 1.0001 # maximum allowed increase in mass in a single time step
+mass_increase_cycle = 1   # we increase the mass (and eint) every ncycles
 
 <output1>
 file_type   = hst        # history data dump
@@ -145,4 +149,4 @@ dt         = 0.01        # time increment between outputs
 <output4>
 file_type   = rst        # restart data dump
 # dt          = 0.1        # time increment between outputs
-dcycle      = 12500          # cycle increment between outputs
+dcycle      = 87500          # cycle increment between outputs
