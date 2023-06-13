@@ -1268,9 +1268,17 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     Real heat_rate_sn = psn_ti.tot_n_sn_inn*psn_ti.e_sn/pm->dt;
     pdata->hdata[n0+6] = heat_rate_sn;
 
-    pdata->hdata[n0+7] = psn_ti.edot_inn_equheat;
-    pdata->hdata[n0+8] = psn_ti.mdot_inn_massadd;
-    pdata->hdata[n0+9] = psn_ti.edot_inn_massadd;
+    if(psn_ti.use_equ_heating) pdata->hdata[n0+7] = psn_ti.edot_inn_equheat;
+    else pdata->hdata[n0+7] = 0.0;
+
+    if(psn_ti.use_mass_increase){
+      pdata->hdata[n0+8] = psn_ti.mdot_inn_massadd;
+      pdata->hdata[n0+9] = psn_ti.edot_inn_massadd;
+    }
+    else{
+      pdata->hdata[n0+8] = 0.0;
+      pdata->hdata[n0+9] = 0.0;
+    }
   }
   else{
     for (int index=5; index<10; index++) pdata->hdata[n0+index] = 0.0;
