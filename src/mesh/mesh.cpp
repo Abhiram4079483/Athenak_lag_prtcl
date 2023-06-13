@@ -553,6 +553,7 @@ void Mesh::NewTimeStep(const Real tlim) {
   // user timestep 
   if (pmb_pack->pmesh->pgen->user_dt) {
     dt = std::min(dt, (cfl_no)*(pmb_pack->pmesh->pgen->dtnew) );
+  }
   // z4c timestep
   if (pmb_pack->pz4c != nullptr) {
     dt = std::min(dt, (cfl_no)*(pmb_pack->pz4c->dtnew) );
