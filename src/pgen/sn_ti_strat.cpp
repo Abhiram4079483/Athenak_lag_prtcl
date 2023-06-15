@@ -57,6 +57,8 @@ struct pgen_sn_ti {
   bool cool_subc;       // toggle cooling subcycling on/off
   Real cool_subfac;     // ratio between cooling time and dt used for time stepping
                         // - used in user time step function 
+  bool use_temp_floor_cool; // turn on a floor for the radiative cooling
+  Real T_floor_cool;    // switch off radiative cooling below for T<T_floor_cool
   bool use_temp_ceiling;// toggle temperature ceiling on/off
   Real T_ceiling;       // maximum allowed temperature in the system
   bool use_dens_ceiling;// toggle density ceiling for cooling on/off
@@ -162,6 +164,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   Real temp_0 = temp_cgs/pmbp->punit->temperature_cgs();
   psn_ti.T_cold = pin->GetOrAddReal("problem","temp_cold",2e4)/pmbp->punit->temperature_cgs();
   psn_ti.T_hot = pin->GetOrAddReal("problem","temp_hot",1e6)/pmbp->punit->temperature_cgs();
+  psn_ti.use_temp_floor_cool = pin->GetOrAddBoolean("problem","use_temp_floor_cool", false);
+  if (psn_ti.use_temp_floor_cool) psn_ti.T_floor_cool = pin->GetOrAddReal("problem","temp_floor_cool", 2e4)/pmbp->punit->temperature_cgs();
+  else psn_ti.T_floor_cool = pmbp->phydro->peos->eos_data.tfloor; // If user has not set a floor on the cooling, pass the eos floor
+  // Would need to change the above for mhd
 
   psn_ti.use_temp_ceiling = pin->GetOrAddBoolean("problem","use_temp_ceiling", false);
   if (psn_ti.use_temp_ceiling) psn_ti.T_ceiling = pin->GetOrAddReal("problem","temp_ceiling", 1e9)/pmbp->punit->temperature_cgs();
@@ -252,6 +258,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
   Real pres_0 = number_density*pmbp->punit->k_boltzmann_cgs*temp_cgs/pmbp->punit->pressure_cgs();
   psn_ti.pres0 = pres_0;
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pmbp->punit->temperature_cgs();
 
 
   // Initialize Hydro variables -------------------------------
@@ -274,8 +281,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       std::cout << "  mu = " << pmbp->punit->mu() << std::endl;
       std::cout << "  temperature (c.g.s) = " << temp_cgs << std::endl;
       std::cout << "  temperature (code) = " << temp_0 << std::endl;
-      std::cout << "  temperature floor (c.g.s) = " << eos.tfloor*pmbp->punit->temperature_cgs() << std::endl;
-      std::cout << "  cooling function (c.g.s) = " << ISMCoolFn(temp_cgs) << std::endl;
+      std::cout << "  temperature floor (c.g.s) = " << T_floor_cool_cgs << std::endl;
+      std::cout << "  cooling function (c.g.s) = " << ISMCoolFn(temp_cgs, T_floor_cool_cgs) << std::endl;
     }
     // End print info
 
@@ -338,7 +345,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       // Real temp_z = pres_z/rho_z; // In code units
       // Real temp_cgs_z = temp_z * temp_unit;
       //use temperature in cgs unit
-      Real lambda_cooling = ISMCoolFn(temp_cgs)/cooling_unit;
+      Real lambda_cooling = ISMCoolFn(temp_cgs, T_floor_cool_cgs)/cooling_unit;
       // lambda_cooling *= exp(-1.0e1*pow(tfloor/temp_0,4.0));
       // if (thot_only) lambda_cooling *= exp(-1.0e1*pow(T_hot/temp_0,4.0));
       Real gamma_heating = heating_rate/heating_unit;
@@ -458,6 +465,8 @@ void StratCoolTimeStep(Mesh *pm){
   Real z_lim = psn_ti.z_lim; // parameter for window function to be applied
   Real cool_subfactor = psn_ti.cool_subfac; // ratio between cooling time and dt used for time stepping
 
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*temp_unit;
+
   // For applying density ceiling
   bool use_dens_ceiling = psn_ti.use_dens_ceiling;
   Real dens_ceiling = psn_ti.dens_ceiling;
@@ -491,7 +500,7 @@ void StratCoolTimeStep(Mesh *pm){
       eint = w0(m,ITM,k,j,i)*w0(m,IDN,k,j,i)/gm1;
     }
 
-    Real lambda_cooling = ISMCoolFn(temp)/cooling_unit;
+    Real lambda_cooling = ISMCoolFn(temp, T_floor_cool_cgs)/cooling_unit;
     Real gamma_heating = heating_rate/heating_unit;
 
     // Apply a window function on the heating and cooling when outside the central cube
@@ -628,6 +637,7 @@ void UserZBoundaryConditions(Mesh *pm) {
   Real dfloor = eos.dfloor;
   Real tfloor = eos.tfloor;
   Real efloor = eos.pfloor/gm1;
+  Real T_floor_cool = psn_ti.T_floor_cool;
   Real g = psn_ti.grav_acc;
   int ncycle = pm->ncycle;
   // Set x3-BCs on w0 if Meshblock face is at the edge of computational domain
@@ -717,11 +727,11 @@ void UserZBoundaryConditions(Mesh *pm) {
             temp = w0_(m,ITM,ks,j,i);
           }
 
-          if ((dens >= 0.9999 * dens_ceiling || temp <= 1.0001 * tfloor || use_const_BC_low) && ncycle > 1) {
-          // if ((min_dens >= 0.9999 * dens_ceiling || max_temp <= 1.0001 * tfloor) && ncycle > 1) {
+          if ((dens >= 0.9999 * dens_ceiling || temp <= 1.0001 * T_floor_cool || use_const_BC_low) && ncycle > 1) {
+          // if ((min_dens >= 0.9999 * dens_ceiling || max_temp <= 1.0001 * T_floor_cool) && ncycle > 1) {
             w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i)); 
             // printf("Density ceiling diode activated, min_dens = %.6f, dens_ceiling=%.6f\n", dens, dens_ceiling);
-            // printf("Temperature floor diode activated, max_temp = %.6f, temp_floor=%.6f\n", temp, tfloor);
+            // printf("Temperature floor diode activated, max_temp = %.6f, temp_floor=%.6f\n", temp, T_floor_cool);
           }
           // else if (temp < T_hot && dens >= 10.*rho_0) w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i));  
           else w0_(m,n,ks-k-1,j,i) = 0.0;
@@ -920,6 +930,8 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   bool use_dens_ceiling = psn_ti.use_dens_ceiling;
   Real dens_ceiling = psn_ti.dens_ceiling;
 
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*temp_unit;
+
   int nsubcycle=0, nsubcycle_count=0;
   Kokkos::parallel_reduce("cooling", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, int &sum0, int &sum1) {
@@ -955,7 +967,7 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       window_z = exp(-abs_z * abs_z);
     }
     while (sub_cycling) {
-      Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+      Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
       Real cooling_heating =  window_z * dens * (dens * lambda_cooling - gamma_heating);
 
       // Do not cool if density is above the density ceiling value
@@ -1111,6 +1123,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                 /pmbp->punit->atomic_mass_unit_cgs;
   Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
                       /n_unit/n_unit;
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*temp_unit;
 
   Real use_e = eos_data.use_e;
   Real gamma = eos_data.gamma;
@@ -1190,7 +1203,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     }
 
     //use temperature in cgs unit
-    Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+    Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
     totcoolrate_ += vol * dens * dens * window_z * lambda_cooling;
 
   }, Kokkos::Min<Real>(dtnew),
@@ -1316,6 +1329,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
                 /pm->pmb_pack->punit->atomic_mass_unit_cgs;
   Real cooling_unit = pm->pmb_pack->punit->pressure_cgs()/pm->pmb_pack->punit->time_cgs()
                       /n_unit/n_unit;
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*temp_unit;
 
 
 
@@ -1355,7 +1369,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     Real etot = eint+ekin;
 
     // To calculate cooling rate
-    Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+    Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
     Real cooling_rate =  dens * dens * lambda_cooling;
 
 
@@ -1786,6 +1800,8 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                 /pmbp->punit->atomic_mass_unit_cgs;
   Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
                       /n_unit/n_unit;
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*temp_unit;
+  // Real T_floor_cool = psn_ti.T_floor_cool;
   Real beta = bdt/pm->dt; // Ratio between RK time step and code time step
 
   Real lxmin3 = pm->mesh_size.x3min;
@@ -1866,7 +1882,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       Real u_eint = fmax(u0(m,IEN,k,j,i) - e_k, efloor);
       Real u_temp = gm1*u_eint/u_d;
 
-      Real lambda_cooling = ISMCoolFn(temp_unit*w_temp)/cooling_unit;
+      Real lambda_cooling = ISMCoolFn(temp_unit*w_temp, T_floor_cool_cgs)/cooling_unit;
       // soft function
       lambda_cooling *= exp(-1.0e1*pow(tfloor/w_temp,4.0));
       if (thot_only) lambda_cooling *= exp(-1.0e1*pow(T_hot/w_temp,4.0));
@@ -2073,6 +2089,7 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                     /pmbp->punit->atomic_mass_unit_cgs;
       Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
                           /n_unit/n_unit;
+      Real T_floor_cool_cgs = psn_ti.T_floor_cool*temp_unit;
 
       // find smallest (e/cooling_rate) in each cell
       Kokkos::parallel_reduce("totcoolrate calculation", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
@@ -2104,7 +2121,7 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         }
 
         //use temperature in cgs unit
-        Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+        Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
         // soft function
         lambda_cooling *= exp(-1.0e1*pow(tfloor/temp,4.0));
         if (thot_only) lambda_cooling *= exp(-1.0e1*pow(T_hot/temp,4.0));

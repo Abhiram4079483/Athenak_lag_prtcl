@@ -245,6 +245,7 @@ void SourceTerms::AddISMCooling(DvceArray5D<Real> &u0, const DvceArray5D<Real> &
   Real gm1 = gamma - 1.0;
   Real heating_rate = hrate;
   Real temp_unit = pmy_pack->punit->temperature_cgs();
+  Real tfloor = eos_data.tfloor*temp_unit;
   Real n_unit = pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
                 /pmy_pack->punit->atomic_mass_unit_cgs;
   Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
@@ -261,7 +262,7 @@ void SourceTerms::AddISMCooling(DvceArray5D<Real> &u0, const DvceArray5D<Real> &
       temp = temp_unit*w0(m,ITM,k,j,i);
     }
 
-    Real lambda_cooling = ISMCoolFn(temp)/cooling_unit;
+    Real lambda_cooling = ISMCoolFn(temp, tfloor)/cooling_unit;
     Real gamma_heating = heating_rate/heating_unit;
 
     u0(m,IEN,k,j,i) -= bdt * w0(m,IDN,k,j,i) *
