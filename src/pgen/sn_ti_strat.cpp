@@ -92,10 +92,12 @@ struct pgen_sn_ti {
   DualArray1D<int> n_sn_arr; // Array to store number of supernovae in different slabs
   // int64_t seed_sn;      // seed for obtaining injection point of supernova
   // int64_t seed_poisson; // seed for generating no of supernova using poisson distribution
-  bool use_mass_increase;  // Add some mass in each cell so that net cooling balances the sn heating rate
+  bool use_mass_increase_cool;  // Add some mass in each cell so that net cooling balances the sn heating rate
+  bool use_mass_increase_mdot;  // Add some mass in each cell so that net cooling balances the sn heating rate
   int mass_increase_cycle;  // Update the mass in each cell ever ncycles
   Real max_mass_scale_factor; // upper limit on the maximum mass increase in a cycle
   Real q_cool_tot_target_inn; // target cooling rate in the inner zone
+  Real m_tot_target_inn; // target mass in the inner zone
   Real mdot_inn_massadd; // store total heating rate in the inner regions of the box for the mass addition
   Real edot_inn_massadd; // store total heating rate in the inner regions of the box for the mass addition
 };
@@ -222,9 +224,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     psn_ti.const_ratio_equ_heating = pin->GetOrAddBoolean("problem","const_ratio_equ_heating", true); // equilibrium heating is set to cooling*(1-hc_ratio) after each update
     psn_ti.use_equ_heat_ceiling = pin->GetOrAddBoolean("problem","use_equ_heat_ceiling", false); // Ceiling on maximum heating rate due to equilibrium heating 
     if (psn_ti.use_equ_heat_ceiling) equ_ceiling_factor = pin->GetOrAddReal("problem","equ_ceiling_factor",10.0); // Ratio between maximum equlibrium heating rate and initial cooling rate
-    psn_ti.use_mass_increase = pin->GetOrAddBoolean("problem","use_mass_increase", false);
-    if(psn_ti.hc_ratio <= 0.0) psn_ti.use_mass_increase = false;
-    if(psn_ti.use_mass_increase){
+    psn_ti.use_mass_increase_cool = pin->GetOrAddBoolean("problem","use_mass_increase_cool", false);
+    psn_ti.use_mass_increase_mdot = pin->GetOrAddBoolean("problem","use_mass_increase_mdot", false);
+    if(psn_ti.hc_ratio <= 0.0) psn_ti.use_mass_increase_cool = false;
+    if(psn_ti.use_mass_increase_cool || psn_ti.use_mass_increase_mdot){
       psn_ti.mass_increase_cycle = pin->GetOrAddInteger("problem","mass_increase_cycle", 10); // number of cycles in which we update the mass to balance the SN heating rate
       psn_ti.max_mass_scale_factor = pin->GetOrAddReal("problem", "max_mass_scale_factor", 1.0);   // upper limit on the maximum mass increase in a cycle
     } 
@@ -297,6 +300,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     Real totcoolrate_inn = 0.0;
     Real totvol = 0.0;
     Real totvol_inn = 0.0;
+    Real totmass_inn = 0.0;
     Real H = psn_ti.H;
     Real z_lim = psn_ti.z_lim;
     Real lxmin3 = pmbp->pmesh->mesh_size.x3min;
@@ -311,7 +315,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     seed_perturb += global_variable::my_rank;
     // Now calculate total cooling rate using a global sum
     Kokkos::parallel_reduce("PgenTotCoolRate", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, Real &totcoolrate_, Real &totvol_, Real &totcoolrate_inn_, Real &totvol_inn_) {
+    KOKKOS_LAMBDA(const int &idx, Real &totcoolrate_, Real &totvol_,
+     Real &totcoolrate_inn_, Real &totvol_inn_, Real &totmass_inn_) {
       // compute n,k,j,i indices of thread
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
@@ -348,24 +353,31 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       }
       else{
         totvol_inn_ += dvol;
+        totmass_inn_ += rho_z*dvol;
         totcoolrate_inn_ += dvol * rho_z * (rho_z * window_z*lambda_cooling - gamma_heating);
       }
       // We only compensate for cooling inside +-z_lim
       // Note that this implementation is only valid for an initial isothermal atmosphere, 
       // For non-isothermal initial conditions, we would have to update temp_cgs for each z-slice
       totcoolrate_ += dvol * rho_z * (rho_z * window_z*lambda_cooling - gamma_heating);
-    }, Kokkos::Sum<Real>(totcoolrate), Kokkos::Sum<Real>(totvol), Kokkos::Sum<Real>(totcoolrate_inn), Kokkos::Sum<Real>(totvol_inn));
+    }, Kokkos::Sum<Real>(totcoolrate),
+       Kokkos::Sum<Real>(totvol), 
+       Kokkos::Sum<Real>(totcoolrate_inn), 
+       Kokkos::Sum<Real>(totvol_inn), 
+       Kokkos::Sum<Real>(totmass_inn));
 
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &totcoolrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
     MPI_Allreduce(MPI_IN_PLACE, &totcoolrate_inn, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
     MPI_Allreduce(MPI_IN_PLACE, &totvol, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
     MPI_Allreduce(MPI_IN_PLACE, &totvol_inn, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &totmass_inn, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
 #endif 
     psn_ti.hrate_sn = psn_ti.hc_ratio * totcoolrate;
     psn_ti.max_equ_heat_rate = equ_ceiling_factor * totcoolrate / totvol;
     // Store the net cooling rate inside the inner zone
-    psn_ti.q_cool_tot_target_inn = totcoolrate_inn; // Let's target to match the initial cooling rate
+    psn_ti.q_cool_tot_target_inn = totcoolrate_inn; // Let's target to match the initial cooling rate (if use_mass_increase_cool is true)
+    psn_ti.m_tot_target_inn = totmass_inn; // Let's target to keep the inner mass constant (if use_mass_increase_mdot is true)
     if (global_variable::my_rank == 0) std::cout << "cooling rate = " << totcoolrate << ", heating rate = " << psn_ti.hrate_sn << std::endl;
 
     if (restart) return;
@@ -526,7 +538,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   if (psn_ti.use_equ_heating){
     AddEquHeating(pm,bdt,u0,w0,eos_data);
   }   
-  if (psn_ti.use_mass_increase) {
+  if (psn_ti.use_mass_increase_cool || psn_ti.use_mass_increase_mdot) {
     AddMass(pm,bdt,u0,w0,eos_data);
   }
   if (psn_ti.ndiag>0 && pm->ncycle % psn_ti.ndiag == 0) {
@@ -548,6 +560,9 @@ void UserZBoundaryConditions(Mesh *pm) {
   int n1 = indcs.nx1 + 2*ng;
   int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
   int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
+
+  Real T_hot = psn_ti.T_hot;
+
   // int &is = indcs.is;  int &ie  = indcs.ie;
   // int &js = indcs.js;  int &je  = indcs.je;
 
@@ -702,12 +717,13 @@ void UserZBoundaryConditions(Mesh *pm) {
             temp = w0_(m,ITM,ks,j,i);
           }
 
-          if ((dens >= 0.9999 * dens_ceiling || temp <= 1.0001 * tfloor) && ncycle > 1) {
+          if ((dens >= 0.9999 * dens_ceiling || temp <= 1.0001 * tfloor || use_const_BC_low) && ncycle > 1) {
           // if ((min_dens >= 0.9999 * dens_ceiling || max_temp <= 1.0001 * tfloor) && ncycle > 1) {
             w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i)); 
             // printf("Density ceiling diode activated, min_dens = %.6f, dens_ceiling=%.6f\n", dens, dens_ceiling);
             // printf("Temperature floor diode activated, max_temp = %.6f, temp_floor=%.6f\n", temp, tfloor);
           }
+          // else if (temp < T_hot && dens >= 10.*rho_0) w0_(m,n,ks-k-1,j,i) = fmin(0.0,w0_(m,n,ks,j,i));  
           else w0_(m,n,ks-k-1,j,i) = 0.0;
         } 
         else if (n == (IDN)){
@@ -799,6 +815,9 @@ void UserZBoundaryConditions(Mesh *pm) {
           }
           // if (w0_(m,n,ke+k+1,j,i) == efloor) printf("Warning, pressure floor implemented at outer x3.\n");
         }
+        else if (n==(IVZ) && use_const_BC_upp && ncycle > 1){
+          w0_(m,n,ke+k+1,j,i) = fmax(0.0,w0_(m,n,ke,j,i)); // Use diode at upper boundary if we want constant boundary conditions
+        } 
         else {
           w0_(m,n,ke+k+1,j,i) = w0_(m,n,ke,j,i);
         }
@@ -1381,7 +1400,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     if(psn_ti.use_equ_heating) pdata->hdata[7] = psn_ti.edot_inn_equheat;
     else pdata->hdata[7] = 0.0;
 
-    if(psn_ti.use_mass_increase){
+    if(psn_ti.use_mass_increase_cool || psn_ti.use_mass_increase_mdot){
       pdata->hdata[8] = psn_ti.mdot_inn_massadd;
       pdata->hdata[9] = psn_ti.edot_inn_massadd;
     }
@@ -2013,6 +2032,8 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
   Real hrate_sn = psn_ti.hrate_sn;
   Real hc_ratio = psn_ti.hc_ratio;
+  Real m_tot_inn=0.0;
+  Real m_tot_target_inn=0.0;
   Real q_cool_tot_inn=0.0;
   Real q_cool_tot_target_inn=0.0;
   int n_slabs  = psn_ti.n_slabs; // number of slabs into which heat will be distributed
@@ -2030,30 +2051,80 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   if(hc_ratio<=0.0) return;
 
   q_cool_tot_target_inn = psn_ti.q_cool_tot_target_inn;
+  m_tot_target_inn = psn_ti.m_tot_target_inn;
 
-  // If we have aready calculated the net cooling rate from 
-  //the equlibrium heating module, then we just use it. Otherwise we calculate it locally here.
+  if(psn_ti.use_mass_increase_cool){
+    // If we have aready calculated the net cooling rate from 
+    //the equlibrium heating module, then we just use it. Otherwise we calculate it locally here.
 
-  if(psn_ti.use_equ_heating && pm->ncycle % psn_ti.heat_cycle == 0){
-    for ( int i_slab = 0; i_slab < n_slabs; i_slab++ ) {
-      Real x3_slab = lxmin3 + (lxmax3-lxmin3) * (float(i_slab)+0.5)/float(n_slabs);
-      if(fabs(x3_slab) <= z_lim){
-        q_cool_tot_inn += c_arr.the_array[i_slab]*v_arr.the_array[i_slab];
-      }  
+    if(psn_ti.use_equ_heating && pm->ncycle % psn_ti.heat_cycle == 0){
+      for ( int i_slab = 0; i_slab < n_slabs; i_slab++ ) {
+        Real x3_slab = lxmin3 + (lxmax3-lxmin3) * (float(i_slab)+0.5)/float(n_slabs);
+        if(fabs(x3_slab) <= z_lim){
+          q_cool_tot_inn += c_arr.the_array[i_slab]*v_arr.the_array[i_slab];
+        }  
+      }
     }
+    else{
+      // If equlibrium heating is switched off, then we have to calculate the net cooling rate
+
+      Real temp_unit = pmbp->punit->temperature_cgs();
+      Real n_unit = pmbp->punit->density_cgs()/pmbp->punit->mu()
+                    /pmbp->punit->atomic_mass_unit_cgs;
+      Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
+                          /n_unit/n_unit;
+
+      // find smallest (e/cooling_rate) in each cell
+      Kokkos::parallel_reduce("totcoolrate calculation", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &totcoolrate_) {
+        // compute m,k,j,i indices of thread and call function
+        int m = (idx)/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is;
+        k += ks;
+        j += js;
+
+        Real &x3min = size.d_view(m).x3min;
+        Real &x3max = size.d_view(m).x3max;
+        int nx3 = indcs.nx3;
+        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+
+        // temperature in cgs unit
+        Real dens=1.0, temp = 1.0, eint = 1.0;
+        dens = w0(m,IDN,k,j,i);
+        if (use_e) {
+          temp = w0(m,IEN,k,j,i)/dens*gm1;
+          eint = w0(m,IEN,k,j,i);
+        } else {
+          temp = w0(m,ITM,k,j,i);
+          eint = w0(m,ITM,k,j,i)*dens/gm1;
+        }
+
+        //use temperature in cgs unit
+        Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+        // soft function
+        lambda_cooling *= exp(-1.0e1*pow(tfloor/temp,4.0));
+        if (thot_only) lambda_cooling *= exp(-1.0e1*pow(T_hot/temp,4.0));
+
+        // Calculate net cooling only inside the central cube
+        if(fabs(x3v) <= z_lim) totcoolrate_ += vol * dens * dens * lambda_cooling;
+
+      }, Kokkos::Sum<Real>(q_cool_tot_inn));
+
+      MPI_Allreduce(MPI_IN_PLACE, &q_cool_tot_inn, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    }
+    // We add mass to the system only if the cooling rate in the inner zone falls below the target cooling rate
+    if(q_cool_tot_inn < q_cool_tot_target_inn){
+      scale_factor = fmin(sqrt(q_cool_tot_target_inn/q_cool_tot_inn), max_mass_scale_factor);
+    }
+
   }
-  else{
-    // If equlibrium heating is switched off, then we have to calculate the net cooling rate
-
-    Real temp_unit = pmbp->punit->temperature_cgs();
-    Real n_unit = pmbp->punit->density_cgs()/pmbp->punit->mu()
-                  /pmbp->punit->atomic_mass_unit_cgs;
-    Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
-                        /n_unit/n_unit;
-
-    // find smallest (e/cooling_rate) in each cell
-    Kokkos::parallel_reduce("totcoolrate calculation", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, Real &totcoolrate_) {
+  else if(psn_ti.use_mass_increase_mdot){
+    Kokkos::parallel_reduce("totmass_inn calculation", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &totmass_inn_) {
       // compute m,k,j,i indices of thread and call function
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
@@ -2066,38 +2137,25 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       Real &x3max = size.d_view(m).x3max;
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-      Real dx = fmin(fmin(size.d_view(m).dx1,size.d_view(m).dx2),size.d_view(m).dx3);
       Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
       // temperature in cgs unit
       Real dens=1.0, temp = 1.0, eint = 1.0;
       dens = w0(m,IDN,k,j,i);
-      if (use_e) {
-        temp = w0(m,IEN,k,j,i)/dens*gm1;
-        eint = w0(m,IEN,k,j,i);
-      } else {
-        temp = w0(m,ITM,k,j,i);
-        eint = w0(m,ITM,k,j,i)*dens/gm1;
-      }
-
-      //use temperature in cgs unit
-      Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
-      // soft function
-      lambda_cooling *= exp(-1.0e1*pow(tfloor/temp,4.0));
-      if (thot_only) lambda_cooling *= exp(-1.0e1*pow(T_hot/temp,4.0));
+      if (thot_only) dens *= exp(-1.0e1*pow(T_hot/temp,4.0));
 
       // Calculate net cooling only inside the central cube
-      if(fabs(x3v) <= z_lim) totcoolrate_ += vol * dens * dens * lambda_cooling;
+      if(fabs(x3v) <= z_lim) totmass_inn_ += vol * dens;
 
-    }, Kokkos::Sum<Real>(q_cool_tot_inn));
+    }, Kokkos::Sum<Real>(m_tot_inn));
 
-    MPI_Allreduce(MPI_IN_PLACE, &q_cool_tot_inn, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &m_tot_inn, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    // We add mass to the system only if the cooling rate in the inner zone falls below the target cooling rate
+    if(m_tot_inn < m_tot_target_inn){
+      scale_factor = fmin(m_tot_target_inn/m_tot_inn, max_mass_scale_factor);
+    }
   }
-  // We add mass to the system only if the cooling rate in the inner zone falls below the target cooling rate
-  if(q_cool_tot_inn < q_cool_tot_target_inn){
-    scale_factor = fmin(sqrt(q_cool_tot_target_inn/q_cool_tot_inn), max_mass_scale_factor);
-  }
+
 
   int mass_increase_cycle = psn_ti.mass_increase_cycle;
   array_sum::GlobalSum sum_this_mb; // This can take in a maximum of NREDUCTION_VARIABLES (=20) variables
@@ -2126,7 +2184,6 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
       Real dens=1.0, temp = 1.0, eint = 1.0, ekin=1.0; 
-
       
       dens = w0(m,IDN,k,j,i);
       ekin = w0(m,IDN,k,j,i) * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
