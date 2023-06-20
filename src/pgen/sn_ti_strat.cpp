@@ -541,8 +541,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   if (psn_ti.cool_subc) {
     AddISMCooling(pm,bdt,u0,w0,eos_data);
   }
-  if (psn_ti.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
-    // if(global_variable::my_rank == 0) std::cout << "AddSNHeating" << std::endl;
+  // if(global_variable::my_rank == 0) std::cout << "AddSNHeating" << std::endl;
   AddSNHeating(pm,bdt,u0,w0,eos_data);
   if (psn_ti.use_equ_heating){
     AddEquHeating(pm,bdt,u0,w0,eos_data);
@@ -554,6 +553,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
     // std::cout << "Now adding user diagnostics" << std::endl;
     Diagnostic(pm,bdt,u0,w0,eos_data);
   }
+  if (psn_ti.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
   return;
 }
 
