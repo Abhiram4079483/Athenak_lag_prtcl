@@ -8,19 +8,19 @@ basename  = SN_Ti        # problem ID: basename of output filenames
 
 <mesh>
 nghost    = 3         # Number of ghost cells
-nx1       = 256       # Number of zones in X1-direction
+nx1       = 512       # Number of zones in X1-direction
 x1min     = -0.5      # minimum value of X1
 x1max     = 0.5       # maximum value of X1
 ix1_bc    = periodic  # Inner-X1 boundary condition flag
 ox1_bc    = periodic  # Outer-X1 boundary condition flag
 
-nx2       = 256       # Number of zones in X2-direction
+nx2       = 512       # Number of zones in X2-direction
 x2min     = -0.5      # minimum value of X2
 x2max     = 0.5       # maximum value of X2
 ix2_bc    = periodic  # Inner-X2 boundary condition flag
 ox2_bc    = periodic  # Outer-X2 boundary condition flag
 
-nx3       = 384       # Number of zones in X3-direction
+nx3       = 768       # Number of zones in X3-direction
 x3min     = -0.75     # minimum value of X3
 x3max     = 0.75      # maximum value of X3
 ix3_bc    = user      # Inner-X3 boundary condition flag
@@ -28,16 +28,16 @@ ox3_bc    = user      # Outer-X3 boundary condition flag
 
 <meshblock>
 nx1       = 256        # Number of cells in each MeshBlock, X1-dir
-nx2       = 128        # Number of cells in each MeshBlock, X2-dir
-nx3       = 96         # Number of cells in each MeshBlock, X3-dir
+nx2       = 256        # Number of cells in each MeshBlock, X2-dir
+nx3       = 384        # Number of cells in each MeshBlock, X3-dir
 
 <time>
 evolution  = dynamic  # dynamic/kinematic/static
 integrator = rk2      # time integration algorithm
 cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
 # nlim       = 100      # cycle limit
-tlim       = 30.0#30.0     # time limit
-ndiag      = 1        # cycles between diagostic output
+tlim       = 5.0     # time limit
+ndiag      = 10       # cycles between diagostic output
 
 <hydro>
 eos         = ideal   # EOS type
@@ -56,15 +56,15 @@ conductivity = 0.0  # isotropic thermal conductivity, 9.68e4 in cgs
 fofc       = true       # first-order flux correction
 
 dfloor      = 1e-6    # density floor
-pfloor      = 4e-4    # pressure floor
-# tfloor      = 2.5e-2     # temperature floor in code units, = 10^1.2 K, scales with v0_cgs**2 - for 0.3 kpc and 100 Myr
-# tfloor      = 9.12e-3    # temperature floor in code units, = 10^1.2 K, scales with v0_cgs**2 - for 0.5 kpc and 100 Myr
+pfloor      = 1e-8    # pressure floor
+# tfloor      = 25.     # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 0.3 kpc and 100 Myr
+# tfloor      = 9.12    # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 0.5 kpc and 100 Myr
 tfloor      = 2.28e-3    # temperature floor in code units, = 10^1.2 K, scales with v0_cgs**2 - for 1.0 kpc and 100 Myr
-# tfloor      = 1.42e-4   # temperature floor in code units, = 10^1.2 K, scales with v0_cgs**2 - for 4.0 kpc and 100 Myr
+# tfloor      = 0.142   # temperature floor in code units, = 10^4.2 K, scales with v0_cgs**2 - for 4.0 kpc and 100 Myr
 
 # for gravity
 const_accel       = true
-const_accel_val   = -72.466 # For this problem, g = c_s^2/(gamma*H)
+const_accel_val   = -36.233 # For this problem, g = c_s^2/(gamma*H)
 const_accel_dir   = 3 # direction of acceleration due to gravity
 
 # for turbulent forcing (currently doesn't work well)
@@ -94,12 +94,9 @@ mu          = 0.6000317               # mean molecular weight
 temp        = 3e6          # initial temperature in Kelvin
 temp_cold   = 15848.93192  # temperature of cold gas, 10^4.2K
 # temp_hot    = 1e6          # temperature of hot gas, 1e6K
-# temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
-temp_hot    = 1e5 # temperature of hot gas, 1e5K
-use_const_BC_low = false    # use constant density and pressure at lower boundary
-use_const_BC_upp = false    # use constant density and pressure at upper boundary
-use_temp_floor_cool = true  # use a temperature floor on the cooling
-temp_floor_cool = 15848.93192 # 10^4.2 K, we switch off cooling smoothly below this temperature
+temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
+use_const_BC_low = true    # use constant density and pressure at lower boundary
+use_const_BC_upp = true    # use constant density and pressure at upper boundary
 use_temp_ceiling = true    # switch on use of a ceiling for temperature
 temp_ceiling  = 1e8        # value of temperature ceiling
 n0          = 0.08         # initial density of ambient gas in particles per cc
@@ -107,15 +104,15 @@ e_sn        = 1.0e51       # energy of individual SN event in ergs
 m_sn        = 1.0          # mass injected by each SN event in units of solar mass
 r_sn        = 23.0         # injection radius in pc
 max_n_sn    = 1000         # max number of supernovae allowed per time step
-hc_ratio    = 0.10         # ratio between inital heating and cooling rate
+hc_ratio    = 0.99         # ratio between inital heating and cooling rate
 hrate       = 0.0          # density dependent heating rate due to EUV
 cool_subc   = true         # turn on cooling with subcycling
-cool_subfac = 10.0         # ratio between cooling time and dt used for time stepping
+cool_subfac = 1.0          # ratio between cooling time and dt used for time stepping
 user_srcs   = true         # turn on user source terms
-ndiag       = 1            # diagnostic information
+ndiag       = 50           # diagnostic information
 user_hist   = true         # user history output
-H           = 6.0          # density and pressure scale height in units of box size
-H_sn        = 3.0          # scale height of stellar/supernovae distribution function in units of box size
+H           = 12.0          # density and pressure scale height in units of box size
+H_sn        = 6.0          # scale height of stellar/supernovae distribution function in units of box size
 n_slabs     = 24           # In each z-slab the mean no of supernovae is the same - should be less than nx3, should divide nx3
 z_lim       = 0.5          # limit of domain inside which we analyse our simulation outputs
 z_width     = 30.0         # width of the region inside which we smoothly decay the window function
@@ -135,28 +132,51 @@ heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heatin
 use_equ_heat_ceiling = true# Ceiling on maximum heating rate due to equilibrium heating
 equ_ceiling_factor = 1000.0# Ratio between maximum equlibrium heating rate and initial cooling rate
 const_ratio_equ_heating = true # Sets equ_heating to cooling*(1-hc_ratio) after each update
-use_mass_increase_mdot = false   # increase mass in each cell so as to balance the net cooling
-use_mass_increase_cool = true    # increase mass in each cell so as to balance the net cooling
-max_mass_scale_factor = 1.0001 # maximum allowed increase in mass in a single time step
-mass_increase_cycle = 1   # we increase the mass (and eint) every ncycles
+use_mass_increase = false   # increase mass in each cell so as to balance the net cooling
+max_mass_scale_factor = 1.0 # maximum allowed increase in mass in a single time step
+mass_increase_cycle = -1   # we increase the mass (and eint) every ncycles
+use_stellar_mass_loss = true # Switch on/off mass and energy input due to stellar mass loss
+mdot_stellar        = 70.392 # solar masses per N_SN per Myr
+sig_v_stellar       = 250 # in km/s
 
 <output1>
 file_type   = hst        # history data dump
 data_format = %12.15e     # Optional data format string
 # dt          = 0.01       # time increment between outputs
-dcycle      = 1          # cycle increment between outputs
+dcycle      = 10          # cycle increment between outputs
 
 <output2>
 file_type   = log        # diagnostic data
-dcycle      = 1          # cycle increment between outputs
+dcycle      = 10         # cycle increment between outputs
 
 <output3>
 file_type   = bin        # binary data dump
 variable    = hydro_w    # variables to be output
 # dcycle      = 100          # cycle increment between outputs
-dt         = 0.01        # time increment between outputs
+dt          = 0.05       # time increment between outputs
 
 <output4>
 file_type   = rst        # restart data dump
 # dt          = 0.1        # time increment between outputs
-dcycle      = 13500          # cycle increment between outputs
+dcycle      = 2760       # cycle increment between outputs
+
+<output5>
+file_type  = bin            # Binary data dump
+slice_x1   = 0.0            # slice in X1 plane
+id         = slice_x1       # output id tag
+variable   = hydro_w  # variables to be output
+dt         = 0.01          # time increment between outputs
+
+<output6>
+file_type  = bin            # Binary data dump
+slice_x2   = 0.0            # slice in X2 plane
+id         = slice_x2       # output id tag
+variable   = hydro_w  # variables to be output
+dt         = 0.01          # time increment between outputs
+
+<output7>
+file_type  = bin            # Binary data dump
+slice_x3   = 0.0            # slice in X3 plane
+id         = slice_x3       # output id tag
+variable   = hydro_w  # variables to be output
+dt         = 0.01          # time increment between outputs

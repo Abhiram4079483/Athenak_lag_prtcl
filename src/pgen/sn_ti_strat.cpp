@@ -83,6 +83,7 @@ struct pgen_sn_ti {
   Real hrate_sn;        // heating rate by supernovae
   Real hrate_euv;       // heating rate by extragalactic UV background
   Real grav_acc;        // Acceleration due to gravity
+  bool use_sn_heating;  // toggle supernovae heating on/off
   Real e_sn;            // energy injected by a supernova
   Real m_sn;            // mass injected by a supernova
   Real r_sn;            // radius of injection by a single supernova
@@ -102,6 +103,12 @@ struct pgen_sn_ti {
   Real m_tot_target_inn; // target mass in the inner zone
   Real mdot_inn_massadd; // store total heating rate in the inner regions of the box for the mass addition
   Real edot_inn_massadd; // store total heating rate in the inner regions of the box for the mass addition
+  bool use_stellar_mass_loss; // Switch on/off mass and energy input due to stellar mass loss
+  Real mdot_stellar_norm; // Mass loss from evolved stars normalised to no of supernovae per Myr
+  Real sig_v_stellar; // Dispersion velocity of evolved stars
+  Real mdot_stellar; // Mass addition rate due to loss from evolved stars
+  Real edot_stellar; // Energy addition rate due to loss from evolved stars
+  bool scale_edot_stellar; // Scale sigv_stellar so that mdot_*\times\sig_v^2 matches net radiative losses 
 };
   pgen_sn_ti psn_ti;
 
@@ -115,6 +122,8 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
+void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
@@ -189,6 +198,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.rho0 = rho_0;
   psn_ti.hc_ratio = pin->GetOrAddReal("problem","hc_ratio", 1.02);
   // in .athinput file e_sn is in units of ergs and m_sn is in unit of solar masses
+  bool use_sn_heating  = pin->GetOrAddBoolean("problem","use_sn_heating", true);
   Real e_sn_cgs = pin->GetOrAddReal("problem","e_sn", 1.0e51);
   Real m_sn_sol = pin->GetOrAddReal("problem","m_sn", 1.0);
   // Maybe better to calculate r_sn from primitive variables
@@ -210,6 +220,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.z_width = pin->GetOrAddReal("problem","z_width",0.15); // z_width of window function
   psn_ti.z_lim = pin->GetOrAddReal("problem","z_lim",1.0); // z_lim beyond which window function is applied
   psn_ti.n_slabs = pin->GetOrAddInteger("problem","n_slabs", NREDUCTION_SLAB); // number of slabs along the z-axis into which supernovae are distributed
+
+  psn_ti.use_stellar_mass_loss = pin->GetOrAddBoolean("problem","use_stellar_mass_loss", false); // Switch on/off mass and energy input due to stellar mass loss
+  psn_ti.mdot_stellar_norm = pin->GetOrAddReal("problem", "mdot_stellar", 0.0);   // Mass loss from evolved stars normalised wrt no of supernovae per Myr
+  psn_ti.sig_v_stellar = pin->GetOrAddReal("problem", "sig_v_stellar", 0.0)*pmbp->punit->km_s();   // Dispersion velocity of evolved stars
+  psn_ti.scale_edot_stellar = pin->GetOrAddBoolean("problem","scale_edot_stellar", false); // Scale sigv_stellar so that mdot_*\times\sig_v^2 matches net radiative losses
+
   psn_ti.use_equ_heating = pin->GetOrAddBoolean("problem","use_equ_heating", false);
   // Switch off equilibrium heating if hc ratio is greater than 1
   Real equ_ceiling_factor = 1.0;
@@ -236,7 +252,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     if(psn_ti.use_mass_increase_cool || psn_ti.use_mass_increase_mdot){
       psn_ti.mass_increase_cycle = pin->GetOrAddInteger("problem","mass_increase_cycle", 10); // number of cycles in which we update the mass to balance the SN heating rate
       psn_ti.max_mass_scale_factor = pin->GetOrAddReal("problem", "max_mass_scale_factor", 1.0);   // upper limit on the maximum mass increase in a cycle
-    } 
+    }
+
     // Allocate memory to cooling array
     Kokkos::realloc(psn_ti.coolingz_arr, psn_ti.n_slabs);
     Kokkos::realloc(psn_ti.n_sn_arr, psn_ti.n_slabs);
@@ -385,7 +402,29 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     // Store the net cooling rate inside the inner zone
     psn_ti.q_cool_tot_target_inn = totcoolrate_inn; // Let's target to match the initial cooling rate (if use_mass_increase_cool is true)
     psn_ti.m_tot_target_inn = totmass_inn; // Let's target to keep the inner mass constant (if use_mass_increase_mdot is true)
+
+    // For stellar mass loss
+    // Expected number of supernovae - to use as lambda for Poisson distribution
+    Real n_sn_rate = psn_ti.hrate_sn/psn_ti.e_sn;
+    // Calculate mass and energy addition due to mass loss from evolved stars 
+    // based on eq 2 in Voit et al 2015 and Scannapieco & Bildsten 2005
+    psn_ti.mdot_stellar = psn_ti.mdot_stellar_norm*pmbp->punit->msun()*n_sn_rate;
+    psn_ti.edot_stellar = (3.0/2.0)*psn_ti.mdot_stellar*SQR(psn_ti.sig_v_stellar);
+    if (psn_ti.scale_edot_stellar) {
+      Real edot_stellar_orig = psn_ti.edot_stellar;
+      Real mdot_stellar_orig = psn_ti.mdot_stellar;
+      psn_ti.edot_stellar = psn_ti.hrate_sn;
+      Real rescale_factor = psn_ti.edot_stellar/edot_stellar_orig;
+      Real sig_v_stellar_rescaled = psn_ti.sig_v_stellar*sqrt(rescale_factor);
+    if (global_variable::my_rank == 0) std::cout << "sig_v_stellar rescaled (km/s) = " << sig_v_stellar_rescaled/pmbp->punit->km_s() << std::endl;
+      // psn_ti.mdot_stellar = (psn_ti.edot_stellar/edot_stellar_orig) * mdot_stellar_orig; // Here we assume that mdot is scaled and not sigv
+      // if we do not change mdot_stellar, we assume that the stellar velocity dispersion is larger
+    }
+
+
     if (global_variable::my_rank == 0) std::cout << "cooling rate = " << totcoolrate << ", heating rate = " << psn_ti.hrate_sn << std::endl;
+    if (global_variable::my_rank == 0) std::cout << "n_sn_per_myr = " << n_sn_rate*pmbp->punit->myr() << std::endl;
+    if (global_variable::my_rank == 0) std::cout << "mdot_stellar (Msol/Myr) = " << psn_ti.mdot_stellar/pmbp->punit->msun()*pmbp->punit->myr() << ", edot_stellar (1e51/Myr) = " << psn_ti.edot_stellar/psn_ti.e_sn*pmbp->punit->myr() << std::endl;
 
     if (restart) return;
 
@@ -542,7 +581,13 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
     AddISMCooling(pm,bdt,u0,w0,eos_data);
   }
   // if(global_variable::my_rank == 0) std::cout << "AddSNHeating" << std::endl;
-  AddSNHeating(pm,bdt,u0,w0,eos_data);
+
+  if (psn_ti.use_sn_heating) {
+    AddSNHeating(pm,bdt,u0,w0,eos_data);
+  }
+  if (psn_ti.use_stellar_mass_loss) {
+    AddStellarMdot(pm,bdt,u0,w0,eos_data);
+  }
   if (psn_ti.use_equ_heating){
     AddEquHeating(pm,bdt,u0,w0,eos_data);
   }   
@@ -1257,8 +1302,10 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
               << " dt_temp=" << dtnew   << " dt_hyd=" << dt_hyd << std::endl
               << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
               << " dt_user=" << dt_user 
-              << " totcoolrate=" << totcoolrate << std::endl
-              << " inst_hc_ratio=" << psn_ti.hrate_sn/(totcoolrate+std::numeric_limits<Real>::min()) << std::endl;
+              << " totcoolrate=" << totcoolrate << std::endl;
+    if(psn_ti.use_sn_heating){
+      std::cout << std::setprecision(16) << " inst_hc_ratio=" << psn_ti.hrate_sn/(totcoolrate+std::numeric_limits<Real>::min()) << std::endl;
+    }
   }
   return;
 }
@@ -1291,6 +1338,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   EOS_Data &eos = pm->pmb_pack->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gm1 = eos.gamma - 1.0;
+  Real gamma = eos.gamma;
   // capture class variables for kernel
   //auto &u0_ = pm->pmb_pack->phydro->u0;
   auto &w0 = pm->pmb_pack->phydro->w0;
@@ -1367,6 +1415,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     }
     Real ekin = w0(m,IDN,k,j,i) * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
     Real etot = eint+ekin;
+    Real work = (gamma-1.0)*eint;
 
     // To calculate cooling rate
     Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
@@ -1382,11 +1431,11 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       // Now calculate the mass and energy fluxes
       if((x3v>0 && x3v+dz>z_lim)){
         hvars.the_array[3] = dens*dA*velz; // dmassout
-        hvars.the_array[4] = etot*dA*velz; // detotout
+        hvars.the_array[4] = (etot+work)*dA*velz; // detotout
       }
       else if(x3v<0 && fabs(x3v-dz)>z_lim){
         hvars.the_array[3] = -dens*dA*velz; // dmassout
-        hvars.the_array[4] = -etot*dA*velz; // detotout
+        hvars.the_array[4] = -(etot+work)*dA*velz; // detotout
       }
     }
 
@@ -1405,10 +1454,14 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   }
 
   if (global_variable::my_rank == 0){
-    Real mdot_sn = psn_ti.tot_n_sn_inn*psn_ti.m_sn/pm->dt;
+    Real mdot_sn = 0.0;
+    Real heat_rate_sn = 0.0;
+    if (psn_ti.use_sn_heating){
+      mdot_sn = psn_ti.tot_n_sn_inn*psn_ti.m_sn/pm->dt;
+      Real heat_rate_sn = psn_ti.tot_n_sn_inn*psn_ti.e_sn/pm->dt;
+    } 
     pdata->hdata[5] = mdot_sn;
 
-    Real heat_rate_sn = psn_ti.tot_n_sn_inn*psn_ti.e_sn/pm->dt;
     pdata->hdata[6] = heat_rate_sn;
 
     if(psn_ti.use_equ_heating) pdata->hdata[7] = psn_ti.edot_inn_equheat;
@@ -1439,6 +1492,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   auto &indcs = pm->mb_indcs;
   auto &size = pmbp->pmb->mb_size;
   int &nmb = pmbp->nmb_thispack;
+  Real use_e = eos_data.use_e;
+  Real gm1 = eos_data.gamma - 1.0;
   // EOS_Data &eos = pmbp->phydro->peos->eos_data;
   int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
   int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
@@ -1672,9 +1727,23 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
           if(rad<r_sn) {
             Real dmass_inj_per_cell = m_sn /totvol;
             Real deint_inj_per_cell = e_sn /totvol;
+            Real dens = w0(m,IDN,k,j,i);
+            Real ekin = w0(m,IDN,k,j,i) * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+            Real temp, eint;
+            if (use_e) {
+              eint = w0(m,IEN,k,j,i);
+              temp = eint*gm1/dens;
+            }
+            else {
+              temp = w0(m,ITM,k,j,i);
+              eint = temp*dens/gm1;
+            }
+            Real etot = ekin+eint;
+
+            Real detot_per_cell = dmass_inj_per_cell/dens*etot+deint_inj_per_cell;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
             // u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
-            u0(m,IEN,k,j,i) += deint_inj_per_cell;
+            u0(m,IEN,k,j,i) += detot_per_cell;
           }
         });
       } // end loop over n_sn
@@ -1774,6 +1843,135 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
 
 //----------------------------------------------------------------------------------------
+//! \fn void SourceTerms::AddStellarMdot()
+//! \brief Add mass loss due to evolved stars according to the stellar scale-height distribution.
+// NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
+void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0, 
+                const DvceArray5D<Real> &w0, const EOS_Data &eos_data) {
+  auto pmbp = pm->pmb_pack;
+  auto &indcs = pm->mb_indcs;
+  auto &size = pmbp->pmb->mb_size;
+  int &nmb = pmbp->nmb_thispack;
+  // EOS_Data &eos = pmbp->phydro->peos->eos_data;
+  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
+  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
+  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
+
+  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+
+  Real z_lim   = psn_ti.z_lim; // parameter for window function to be applied
+  Real z_width = psn_ti.z_width; // parameter for window function to be applied
+  Real H_sn    = psn_ti.H_sn;    // scale height of SN distribution function
+
+  // If we are using RK3 or similar methods, then we only  inject a 
+  // beta fraction of the mass or energy in the sub-time steps.
+  Real beta = bdt/pm->dt;
+
+  // Get the extent of the boxes
+
+  Real lxmax1 = pm->mesh_size.x1max;
+  Real lxmin1 = pm->mesh_size.x1min;
+  Real lxmax2 = pm->mesh_size.x2max;
+  Real lxmin2 = pm->mesh_size.x2min;
+  Real lxmax3 = pm->mesh_size.x3max;
+  Real lxmin3 = pm->mesh_size.x3min;
+
+  Real use_e = eos_data.use_e;
+  Real gamma = eos_data.gamma;
+  Real gm1 = gamma - 1.0;
+
+
+  Real totvol = z_lim*2.0*(lxmax1-lxmin1)*(lxmax2-lxmin2);
+  Real mass_added_per_volume = bdt*psn_ti.mdot_stellar/totvol/(exp(z_lim/H_sn)-exp(-z_lim/H_sn))/H_sn;
+  Real etot_added_per_volume = bdt*psn_ti.edot_stellar/totvol/(exp(z_lim/H_sn)-exp(-z_lim/H_sn))/H_sn;
+
+  array_sum::GlobalSum sum_this_mb; // This can take in a maximum of NREDUCTION_VARIABLES (=20) variables
+  // store data into hdata array
+  for (int n=0; n<NREDUCTION_VARIABLES; ++n) {
+    sum_this_mb.the_array[n] = 0.0;
+  }
+
+  Kokkos::parallel_reduce("Stellar_Mdot", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    int nx3 = indcs.nx3;
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+    Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+
+    Real dens=1.0, temp = 1.0, eint = 1.0, ekin=1.0; 
+    
+    dens = w0(m,IDN,k,j,i);
+    ekin = w0(m,IDN,k,j,i) * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+    if (use_e) {
+      eint = w0(m,IEN,k,j,i);
+      temp = eint*gm1/dens;
+    }
+    else {
+      temp = w0(m,ITM,k,j,i);
+      eint = temp*dens/gm1;
+    }
+
+    // Apply a window function on the heating and cooling when outside the central cube
+    Real window_z = 1.0;
+    if(fabs(x3v) > z_lim){
+      Real abs_z = (fabs(x3v)/z_lim -1.0)/(z_width/(lxmax3-lxmin3));
+      window_z = exp(-abs_z * abs_z);
+    }
+
+    Real ddens = mass_added_per_volume * exp(-x3v/H_sn) * window_z;
+    Real detot = etot_added_per_volume * exp(-x3v/H_sn) * window_z + ddens/dens * (ekin+eint); 
+    Real dmomx = ddens * w0(m,IVX,k,j,i); 
+    Real dmomy = ddens * w0(m,IVY,k,j,i); 
+    Real dmomz = ddens * w0(m,IVZ,k,j,i); 
+
+    // Now update density, momenta and energy
+    u0(m,IDN,k,j,i) += ddens;
+    u0(m,IM1,k,j,i) += dmomx;
+    u0(m,IM2,k,j,i) += dmomy;
+    u0(m,IM3,k,j,i) += dmomz;
+    u0(m,IEN,k,j,i) += detot;
+
+    array_sum::GlobalSum hvars;
+    hvars.the_array[0] += ddens*vol;
+    hvars.the_array[2] += detot*vol;
+    if(fabs(x3v)<=z_lim){
+      hvars.the_array[1] += ddens*vol;
+      hvars.the_array[3] += detot*vol;
+    }
+    // sum into parallel reduce
+    mb_sum += hvars;
+
+  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb));
+  // Can print a statement here if temperature ceiling is applied
+  #if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &(sum_this_mb.the_array[0]), 4, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  #endif
+
+  if (global_variable::my_rank == 0 && pm->ncycle % psn_ti.ndiag == 0 && beta > 0.99) {
+    std::cout << "stellar mass added =  " << sum_this_mb.the_array[1] << std::endl;
+    // std::cout << "mdot_stellar (Msol/Myr) = " << sum_this_mb.the_array[1]/bdt/pmbp->punit->msun()*pmbp->punit->myr() << std::endl;
+    std::cout << "stellar etot added =  " << sum_this_mb.the_array[3] << std::endl;
+    // std::cout << "edot_stellar (1e51/Myr) = " << sum_this_mb.the_array[3]/bdt/psn_ti.e_sn*pmbp->punit->myr() << std::endl;
+  }
+
+  return;
+}
+
+
+
+
+//----------------------------------------------------------------------------------------
 //! \fn void SourceTerms::AddEquHeating()
 //! \brief Add heating source terms in the energy equations.
 // NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
@@ -1819,7 +2017,10 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real H_sn    = psn_ti.H_sn;    // scale height of SN distribution function
   int max_n_sn = psn_ti.max_n_sn;
   Real e_sn = psn_ti.e_sn;
-  Real hrate_sn = psn_ti.hrate_sn;
+  Real hrate_sn = 0.0;
+  if(psn_ti.use_sn_heating){
+    hrate_sn = psn_ti.hrate_sn;
+  }
 
   // Real rmin_heat = psn_ti.rmin_heat;
   // Real rmax_heat = psn_ti.rmax_heat;
@@ -2046,7 +2247,10 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real tfloor = eos_data.tfloor;
   Real gm1 = gamma - 1.0;
 
-  Real hrate_sn = psn_ti.hrate_sn;
+  Real hrate_sn = 0.0;
+  if(psn_ti.use_sn_heating){
+    hrate_sn = psn_ti.hrate_sn;
+  }
   Real hc_ratio = psn_ti.hc_ratio;
   Real m_tot_inn=0.0;
   Real m_tot_target_inn=0.0;
