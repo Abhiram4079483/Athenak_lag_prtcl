@@ -83,7 +83,6 @@ struct pgen_sn_ti {
   Real hrate_sn;        // heating rate by supernovae
   Real hrate_euv;       // heating rate by extragalactic UV background
   Real grav_acc;        // Acceleration due to gravity
-  bool use_sn_heating;  // toggle supernovae heating on/off
   Real e_sn;            // energy injected by a supernova
   Real m_sn;            // mass injected by a supernova
   Real r_sn;            // radius of injection by a single supernova
@@ -198,7 +197,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.rho0 = rho_0;
   psn_ti.hc_ratio = pin->GetOrAddReal("problem","hc_ratio", 1.02);
   // in .athinput file e_sn is in units of ergs and m_sn is in unit of solar masses
-  bool use_sn_heating  = pin->GetOrAddBoolean("problem","use_sn_heating", true);
+    //     std::cout << "Equilibrium heating switched off because h/c ratio>1.0." << std::endl;
   Real e_sn_cgs = pin->GetOrAddReal("problem","e_sn", 1.0e51);
   Real m_sn_sol = pin->GetOrAddReal("problem","m_sn", 1.0);
   // Maybe better to calculate r_sn from primitive variables
@@ -582,9 +581,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   }
   // if(global_variable::my_rank == 0) std::cout << "AddSNHeating" << std::endl;
 
-  if (psn_ti.use_sn_heating) {
-    AddSNHeating(pm,bdt,u0,w0,eos_data);
-  }
+  AddSNHeating(pm,bdt,u0,w0,eos_data);
   if (psn_ti.use_stellar_mass_loss) {
     AddStellarMdot(pm,bdt,u0,w0,eos_data);
   }
@@ -1303,9 +1300,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
               << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
               << " dt_user=" << dt_user 
               << " totcoolrate=" << totcoolrate << std::endl;
-    if(psn_ti.use_sn_heating){
-      std::cout << std::setprecision(16) << " inst_hc_ratio=" << psn_ti.hrate_sn/(totcoolrate+std::numeric_limits<Real>::min()) << std::endl;
-    }
+    std::cout << std::setprecision(16) << " inst_hc_ratio=" << psn_ti.hrate_sn/(totcoolrate+std::numeric_limits<Real>::min()) << std::endl;
   }
   return;
 }
@@ -1455,13 +1450,9 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 
   if (global_variable::my_rank == 0){
     Real mdot_sn = 0.0;
-    Real heat_rate_sn = 0.0;
-    if (psn_ti.use_sn_heating){
-      mdot_sn = psn_ti.tot_n_sn_inn*psn_ti.m_sn/pm->dt;
-      Real heat_rate_sn = psn_ti.tot_n_sn_inn*psn_ti.e_sn/pm->dt;
-    } 
+    mdot_sn = psn_ti.tot_n_sn_inn*psn_ti.m_sn/pm->dt;
+    Real heat_rate_sn = psn_ti.tot_n_sn_inn*psn_ti.e_sn/pm->dt;
     pdata->hdata[5] = mdot_sn;
-
     pdata->hdata[6] = heat_rate_sn;
 
     if(psn_ti.use_equ_heating) pdata->hdata[7] = psn_ti.edot_inn_equheat;
@@ -1740,10 +1731,10 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
             }
             Real etot = ekin+eint;
 
-            Real detot_per_cell = dmass_inj_per_cell/dens*etot+deint_inj_per_cell;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
-            // u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
-            u0(m,IEN,k,j,i) += detot_per_cell;
+            u0(m,IEN,k,j,i) += deint_inj_per_cell;
+            // Real detot_per_cell = dmass_inj_per_cell/dens*etot+deint_inj_per_cell;
+            // u0(m,IEN,k,j,i) += detot_per_cell;
           }
         });
       } // end loop over n_sn
@@ -1930,16 +1921,17 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     }
 
     Real ddens = mass_added_per_volume * exp(-x3v/H_sn) * window_z;
-    Real detot = etot_added_per_volume * exp(-x3v/H_sn) * window_z + ddens/dens * (ekin+eint); 
-    Real dmomx = ddens * w0(m,IVX,k,j,i); 
-    Real dmomy = ddens * w0(m,IVY,k,j,i); 
-    Real dmomz = ddens * w0(m,IVZ,k,j,i); 
+    // Real detot = etot_added_per_volume * exp(-x3v/H_sn) * window_z + ddens/dens * (ekin+eint); 
+    Real detot = etot_added_per_volume * exp(-x3v/H_sn) * window_z;
+    // Real dmomx = ddens * w0(m,IVX,k,j,i); 
+    // Real dmomy = ddens * w0(m,IVY,k,j,i); 
+    // Real dmomz = ddens * w0(m,IVZ,k,j,i); 
 
     // Now update density, momenta and energy
     u0(m,IDN,k,j,i) += ddens;
-    u0(m,IM1,k,j,i) += dmomx;
-    u0(m,IM2,k,j,i) += dmomy;
-    u0(m,IM3,k,j,i) += dmomz;
+    // u0(m,IM1,k,j,i) += dmomx;
+    // u0(m,IM2,k,j,i) += dmomy;
+    // u0(m,IM3,k,j,i) += dmomz;
     u0(m,IEN,k,j,i) += detot;
 
     array_sum::GlobalSum hvars;
@@ -2017,10 +2009,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real H_sn    = psn_ti.H_sn;    // scale height of SN distribution function
   int max_n_sn = psn_ti.max_n_sn;
   Real e_sn = psn_ti.e_sn;
-  Real hrate_sn = 0.0;
-  if(psn_ti.use_sn_heating){
-    hrate_sn = psn_ti.hrate_sn;
-  }
+  Real hrate_sn = psn_ti.hrate_sn;
 
   // Real rmin_heat = psn_ti.rmin_heat;
   // Real rmax_heat = psn_ti.rmax_heat;
@@ -2247,10 +2236,7 @@ void AddMass(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real tfloor = eos_data.tfloor;
   Real gm1 = gamma - 1.0;
 
-  Real hrate_sn = 0.0;
-  if(psn_ti.use_sn_heating){
-    hrate_sn = psn_ti.hrate_sn;
-  }
+  Real hrate_sn = psn_ti.hrate_sn;
   Real hc_ratio = psn_ti.hc_ratio;
   Real m_tot_inn=0.0;
   Real m_tot_target_inn=0.0;
