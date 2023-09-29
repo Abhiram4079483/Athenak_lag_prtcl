@@ -72,6 +72,7 @@ struct pgen_sn_ti {
   int heat_weight;      // 1 for density-weighted heating, 0 for volume heating
   bool use_equ_heat_ceiling; // Ceiling on maximum heating rate due to equilibrium heating
   bool const_ratio_equ_heating; // Sets equ_heating to cooling*(1-hc_ratio) after each update
+  bool const_ratio_equ_heating_L0; // Sets equ_heating to cooling-heating_sn after each update
   Real max_equ_heat_rate; // set a maximum heating rate for the equ heating
   Real edot_inn_equheat; // store total heating rate in the inner regions of the box for the equ heating
   Real dens_ceiling;    // switch off cooling for when density exceeds this value
@@ -243,6 +244,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     psn_ti.equ_thot_only = pin->GetOrAddBoolean("problem","equ_thot_only", false); // Equilibrium heating will only balance cooling of hot gas
     psn_ti.heat_weight = pin->GetOrAddInteger("problem","heat_weight",1); // 1 for density-weighted heating, 0 for volume heating
     psn_ti.const_ratio_equ_heating = pin->GetOrAddBoolean("problem","const_ratio_equ_heating", true); // equilibrium heating is set to cooling*(1-hc_ratio) after each update
+    psn_ti.const_ratio_equ_heating_L0 = pin->GetOrAddBoolean("problem","const_ratio_equ_heating_L0", false); // equilibrium heating is set to cooling-heating_sn after each update
     psn_ti.use_equ_heat_ceiling = pin->GetOrAddBoolean("problem","use_equ_heat_ceiling", false); // Ceiling on maximum heating rate due to equilibrium heating 
     if (psn_ti.use_equ_heat_ceiling) equ_ceiling_factor = pin->GetOrAddReal("problem","equ_ceiling_factor",10.0); // Ratio between maximum equlibrium heating rate and initial cooling rate
     psn_ti.use_mass_increase_cool = pin->GetOrAddBoolean("problem","use_mass_increase_cool", false);
@@ -1994,6 +1996,10 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   // Real T_floor_cool = psn_ti.T_floor_cool;
   Real beta = bdt/pm->dt; // Ratio between RK time step and code time step
 
+  Real lxmin1 = pm->mesh_size.x1min;
+  Real lxmax1 = pm->mesh_size.x1max;
+  Real lxmin2 = pm->mesh_size.x2min;
+  Real lxmax2 = pm->mesh_size.x2max;
   Real lxmin3 = pm->mesh_size.x3min;
   Real lxmax3 = pm->mesh_size.x3max;
 
@@ -2002,6 +2008,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   int n_slabs  = psn_ti.n_slabs; // number of slabs into which heat will be distributed
   bool thot_only = psn_ti.equ_thot_only; // only balance cooling of gas above thot
   bool const_ratio_equ_heating = psn_ti.const_ratio_equ_heating; // Sets equ_heating to cooling*(1-hc_ratio) after each update 
+  bool const_ratio_equ_heating_L0 = psn_ti.const_ratio_equ_heating_L0; // Sets equ_heating to cooling-heating_sn after each update 
   Real T_hot = psn_ti.T_hot; // hot gas temperature threshold
   Real hc_ratio = psn_ti.hc_ratio; // ratio between heating due to SN and net cooling at t=0
   Real q_max = psn_ti.max_equ_heat_rate; // Maximum heating rate per volume
@@ -2022,6 +2029,13 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real q_equ_tot = 0.0; // to calculate total equilibrium heating rate
   Real q_equ_tot_inn = 0.0; // to calculate total equilibrium heating rate inside the inner cube
   Real q_sn_tot = 0.0; // to calculate total supernovae heating rate
+
+  // For calculating the cooling rate at t=0
+  Real pres_0 = psn_ti.pres0;
+  Real rho_0  = psn_ti.rho0;
+  Real H      = psn_ti.H;
+  Real n_0 = rho_0*pmbp->punit->density_cgs()/(pmbp->punit->mu()*pmbp->punit->atomic_mass_unit_cgs);
+  Real temp_cgs_0 = pres_0*pmbp->punit->pressure_cgs()/(n_0*pmbp->punit->k_boltzmann_cgs);
   if (pm->ncycle % psn_ti.heat_cycle == 0) {
 
     for ( int i = 0; i < n_slabs; i++ ) {
@@ -2077,7 +2091,6 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       lambda_cooling *= exp(-1.0e1*pow(tfloor/w_temp,4.0));
       if (thot_only) lambda_cooling *= exp(-1.0e1*pow(T_hot/w_temp,4.0));
       Real q_cooling = w_dens*w_dens*lambda_cooling * window_z;
-      Real bde = -q_cooling*bdt;
       q_cooling = fmax(q_cooling,0.0);
       Real dvar = (weight == 0)? vol : vol*w_dens;
 
@@ -2123,8 +2136,8 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
   //   int i_slab = (int)((x3v-lxmin3)*n_slabs/(lxmax3-lxmin3));
 
-  //   Real var = (1.0-hc_ratio) * pow(10.0, logcoolarr.d_view[i_slab]);
-  //   Real q_heating = (weight == 0)? var : var*w0(m,IDN,k,j,i);
+  //   Real q_cooling_per_wt = (1.0-hc_ratio) * pow(10.0, logcoolarr.d_view[i_slab]);
+  //   Real q_heating = (weight == 0)? q_cooling_per_wt : q_cooling_per_wt*w0(m,IDN,k,j,i);
 
   //   // Make sure this heating rate is less than the maximum heating rate/volume
   //   q_heating = fmin(q_heating, q_max);
@@ -2148,7 +2161,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   // Add equilibrium heating only if net heating due to supernovae is insufficient 
   // or if it is set to a constant fraction of the net cooling rate
 
-  if(const_ratio_equ_heating || tot_n_sn*e_sn/pm->dt < q_cool_tot){
+  if(const_ratio_equ_heating || const_ratio_equ_heating_L0 || tot_n_sn*e_sn/pm->dt < q_cool_tot){
     Kokkos::parallel_reduce("add_and_sum_qheat", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
     KOKKOS_LAMBDA(const int &idx, Real &q_equ_tot_, Real &q_sn_tot_, Real &q_equ_tot_inn_) {
       // compute n,k,j,i indices of thread
@@ -2171,16 +2184,36 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       Real q_heating_sn = q_sn_slab.d_view[i_slab]; // This is already normalised for beta and slab volume
       q_sn_tot_ += q_heating_sn*vol;
 
-      // Real var = (1.0-hc_ratio) * pow(10.0, logcoolarr.d_view[i_slab]);
-      Real var = pow(10.0, logcoolarr.d_view[i_slab]);
-      Real q_heating = (weight == 0)? var : var*w0(m,IDN,k,j,i);
+      // Real q_cooling_per_wt = (1.0-hc_ratio) * pow(10.0, logcoolarr.d_view[i_slab]);
+      Real q_cooling_per_wt = pow(10.0, logcoolarr.d_view[i_slab]);
+
+      Real q_heating = (weight == 0)? q_cooling_per_wt : q_cooling_per_wt*w0(m,IDN,k,j,i);
+      // Apply a window function on the heating and cooling when outside the central cube
 
       // Make sure this heating rate is less than the maximum heating rate/volume
       // We use equilibrium to cooling to offset any additional cooling, which are not balanced by supernovae. 
       // Here we assume that supernovae deposit their energy within the slab.
+      // if(m==0 && i==is && j==js && k==ks && beta>0.99) printf("q_heating=%.16f\n", q_heating);
       if(const_ratio_equ_heating) q_heating = fmax(fmin( (1.0-hc_ratio) * q_heating, q_max), 0.0);
+      else if(const_ratio_equ_heating_L0){
+        Real window_z = 1.0;
+        if(fabs(x3v) > z_lim){
+          Real abs_z = (fabs(x3v)/z_lim -1.0)/(z_width/(lxmax3-lxmin3));
+          window_z = exp(-abs_z * abs_z);
+        }
+        // Real q_sn_heating_exp = hrate_sn * exp(-x3v/H_sn)/(exp(z_lim/H_sn)-exp(-z_lim/H_sn)) * window_z/((lxmax1-lxmin1)*(lxmax2-lxmin2)*H_sn);
+        // q_heating = fmax(fmin(q_heating - q_sn_heating_exp, q_max), 0.0);
+        Real rho_z_0 = rho_0*exp (-x3v/H);
+        Real q_cooling0 = rho_z_0*rho_z_0*ISMCoolFn(temp_cgs_0, T_floor_cool_cgs)* window_z/cooling_unit;
+        Real q_cooling0_per_wt = q_cooling0*vol_arr.the_array[i_slab]/v_arr.the_array[i_slab];
+        // if(m==0 && i==is && j==js && k==ks && beta>0.99) printf("q_cooling_ratio_current/initial=%.16f\n", q_cooling_per_wt/q_cooling0_per_wt);
+        q_cooling_per_wt = q_cooling_per_wt-hc_ratio*q_cooling0_per_wt;
+        q_heating = (weight == 0)? q_cooling_per_wt : q_cooling_per_wt*w0(m,IDN,k,j,i);
+        q_heating = fmax(fmin(q_heating, q_max), 0.0);
+
+      } 
       else q_heating = fmax(fmin(q_heating, q_max) - q_heating_sn/bdt, 0.0); 
-      // if(m==0 && i==is && j==js && k==ks && q_heating_sn>0.) printf("q_heating=%.16f\n", q_heating);
+      // if(m==0 && i==is && j==js && k==ks && beta>0.99) printf("q_heating=%.16f\n", q_heating);
       u0(m,IEN,k,j,i) += bdt * q_heating;
 
       q_equ_tot_ += bdt * q_heating * vol;
