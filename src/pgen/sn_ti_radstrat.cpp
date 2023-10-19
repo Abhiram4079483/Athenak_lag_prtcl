@@ -89,7 +89,7 @@ struct pgen_sn_ti {
                         // - used in user time step function 
   Real r_width_cool;    // parameter for window function to be applied on the cooling
   Real coolrate;        // to store net radiative cooling rate
-
+  Real T_floor_cool;    // temperature cutoff for radiative cooling
 
   bool use_temp_ceiling;// toggle temperature ceiling on/off
   Real T_ceiling;       // maximum allowed temperature in the system
@@ -133,9 +133,17 @@ struct pgen_sn_ti {
   int  max_n_sn;        // maximum number of supernovae allowed in a single time step
   int  bins_heat;       // slabs for distributing supernovae (and also equilibrium heating)
   bool mom_corr;        // parameter to correct for momentum injection while injecting supernovae
-
+  int  tot_n_sn;        // total number of supernovae injected in a single time step
   // Parameters for heating by EUV
   Real hrate_euv;       // heating rate by extragalactic UV background
+
+  // Parameters for heating by stellar mass loss
+  bool use_stellar_mass_loss; // Switch on/off mass and energy input due to stellar mass loss
+  Real mdot_stellar_norm; // Fractional mass loss from evolved stars per Myr
+  Real sig_v_stellar; // Dispersion velocity of evolved stars
+  Real mdot_stellar; // Mass addition rate due to loss from evolved stars
+  Real edot_stellar; // Energy addition rate due to loss from evolved stars
+  DualArray1D<Real> logrho_dot_slab; // Array to density in radial shells
 
   // Real H;               // scale height of density, pressure at t=0
   // Real rho0;            // value of density at z=0, t=0
@@ -153,7 +161,6 @@ struct pgen_sn_ti {
   pgen_sn_ti psn_ti;
 
 void AddUserSrcs(Mesh *pm, const Real bdt);
-// void UserZBoundaryConditions(Mesh *pm);
 void RadialBoundary(Mesh *pm);
 void StratCoolTimeStep(Mesh *pm);
 void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
@@ -165,6 +172,8 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
+void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
@@ -272,6 +281,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
   psn_ti.T_cold = pin->GetOrAddReal("problem","temp_cold",2e4)/pmbp->punit->temperature_cgs();
   psn_ti.T_hot = pin->GetOrAddReal("problem","temp_hot",1e6)/pmbp->punit->temperature_cgs();
+  bool use_temp_floor_cool = pin->GetOrAddBoolean("problem","use_temp_floor_cool", false);
+  if (use_temp_floor_cool) psn_ti.T_floor_cool = pin->GetOrAddReal("problem","temp_floor_cool", 2e4)/pmbp->punit->temperature_cgs();
+  else psn_ti.T_floor_cool = pmbp->phydro->peos->eos_data.tfloor; // If user has not set a floor on the cooling, pass the eos floor
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pmbp->punit->temperature_cgs();
 
   psn_ti.use_temp_ceiling = pin->GetOrAddBoolean("problem","use_temp_ceiling", false);
   if (psn_ti.use_temp_ceiling) psn_ti.T_ceiling = pin->GetOrAddReal("problem","temp_ceiling", 1e9)/pmbp->punit->temperature_cgs();
@@ -304,6 +317,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   Real sn1a_per_mstar = pin->GetOrAddReal("problem","sn1a_per_m_star", 4.4e2); // (per Myr) per stellar mass (in 1e10 M*)
   psn_ti.sn1a_per_m_star = sn1a_per_mstar/(1e10 * pmbp->punit->msun() * pmbp->punit->myr()); // normalise
 
+  psn_ti.use_stellar_mass_loss = pin->GetOrAddBoolean("problem","use_stellar_mass_loss", false); // Switch on/off mass and energy input due to stellar mass loss
+  psn_ti.mdot_stellar_norm = pin->GetOrAddReal("problem", "mdot_stellar", 2.5e-6)/pmbp->punit->myr();   // fractional mass loss from evolved stars normalised per Myr
+  psn_ti.sig_v_stellar = pin->GetOrAddReal("problem", "sig_v_stellar", 250.0)*pmbp->punit->km_s();   // Dispersion velocity of evolved stars
 
   psn_ti.use_equ_heating = pin->GetOrAddBoolean("problem","use_equ_heating", false);
   // Switch off equilibrium heating if hc ratio is greater than 1
@@ -368,6 +384,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     auto &d_arr = psn_ti.dens_arr;
     SolveDens(d_arr);
 
+    int &nhydro = pmbp->phydro->nhydro;
+    int &nscalars = pmbp->phydro->nscalars;
+
     // Print info
     if (global_variable::my_rank == 0) {
       std::cout << "============== Check Initialization ===============" << std::endl;
@@ -376,7 +395,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       std::cout << "  temperature (code) = " << psn_ti.T0_entry << std::endl;
       std::cout << "  Density (code) = " << psn_ti.dens0_entry << std::endl;
       std::cout << "  temperature floor (c.g.s) = " << eos.tfloor*pmbp->punit->temperature_cgs() << std::endl;
-      std::cout << "  cooling function (c.g.s) = " << ISMCoolFn(temp0_cgs) << std::endl;
+      std::cout << "  cooling function (c.g.s) = " << ISMCoolFn(temp0_cgs, T_floor_cool_cgs) << std::endl;
       std::cout << "  grav const (code) = " << grav << std::endl;
       std::cout << "  user_bcs = " << user_bcs << std::endl;
       std::cout << "  user_srcs = " << user_srcs << std::endl;
@@ -425,8 +444,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
         Real dpdr = (pgas_r-pgas_l)/(r*0.2);
         Real rhog = rho*Acceleration(r,mbh,mstar,rstar,mdm,rdm,grav);
+
+        Real mtot_enclosed = mbh + NFWMass(r,mstar,rstar) + NFWMass(r,mdm,rdm);
+        Real v_circ = sqrt(grav*mtot_enclosed/r);
+
         std::cout << "  r: " << r << " rho: " << rho << " temp_cgs: " << T_cgs 
-                  << " pres: " << pgas << " dpdr: " << dpdr << " rhog: " << rhog << std::endl;
+                  << " pres: " << pgas << " dpdr: " << dpdr << " rhog: " << rhog 
+                  << " vcirc: " << v_circ << " vcirc_cgs: " <<  v_circ*pmbp->punit->velocity_cgs() << std::endl;
       }
       std::cout << "===================================================" << std::endl;
     }
@@ -491,6 +515,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         u0(m,IM2,k,j,i) = 0.0;
         u0(m,IM3,k,j,i) = 0.0;
         if (eos.is_ideal) u0(m,IEN,k,j,i) = pgas/gm1;
+        // add passive scalars
+        for (int n=nhydro; n<(nhydro+nscalars); ++n) {
+          u0(m,n,k,j,i) = 0.0;
+        }
       }
 
       // Calculate net cooling in between rmin_heat and rmax_heat
@@ -498,7 +526,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       if (rmin_heat <= rad && rad <= rmax_heat) {
         // Calculate temperature
         Real temp_cgs = temp_unit*pgas/rho;
-        Real lambda_cooling = ISMCoolFn(temp_cgs)/cooling_unit;
+        Real lambda_cooling = ISMCoolFn(temp_cgs,T_floor_cool_cgs)/cooling_unit;
         Real gamma_heating = heating_rate/heating_unit;
         Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
         totvol_ += dvol;
@@ -519,19 +547,40 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     psn_ti.max_equ_heat_rate = equ_ceiling_factor * totcoolrate / totvol;
 
     // Calculate expected heating rate due to supernovae
-    // Assuming all stellar mass is enclosed inside the domain
-    Real heat_rate_sn_full = psn_ti.e_sn*mstar*psn_ti.sn1a_per_m_star;
     // If we only consider stellar mass enclosed within rb_out
     Real mstar_enclosed = NFWMass(psn_ti.rb_out, mstar, rstar);
+    Real mdot_stellar_enclosed = psn_ti.mdot_stellar_norm*mstar_enclosed;
     Real heat_rate_sn_enclosed = psn_ti.e_sn*mstar_enclosed*psn_ti.sn1a_per_m_star;
+    Real heat_rate_mdot_enclosed = mdot_stellar_enclosed*SQR(psn_ti.sig_v_stellar);
     
 
     if (global_variable::my_rank == 0) std::cout << "cooling rate = " << totcoolrate << std::endl;
-    if (global_variable::my_rank == 0) std::cout << "Mean SN heating rate within box = " << heat_rate_sn_enclosed << std::endl;
     if (global_variable::my_rank == 0) std::cout << "Mean SN heating rate of halo = " << heat_rate_sn_enclosed << std::endl;
-  // TODO(@rajsekhar96) Add option to scan and store random number seeds for SN injection
-    if (restart) return;
+    if (global_variable::my_rank == 0) std::cout << "Mass addition rate inside the halo = " << mdot_stellar_enclosed << std::endl;
+    if (global_variable::my_rank == 0) std::cout << "Stellar heating rate of halo = " << heat_rate_mdot_enclosed << std::endl;
 
+    if(psn_ti.use_stellar_mass_loss){
+      Kokkos::realloc(psn_ti.logrho_dot_slab, psn_ti.bins_heat);
+      Real r_min = fmax(psn_ti.r_in, psn_ti.rb_in);
+      Real ratio_slab = pow((psn_ti.rb_out/r_min), 1./(psn_ti.bins_heat+1.));
+      for(int i_slab = 0; i_slab < psn_ti.bins_heat; i_slab ++){
+        // Real rad_slab = r_min * pow(ratio_slab, i_slab+0.5);
+        Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
+        Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
+
+        Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
+        Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
+        Real mstar_enclosed = mstar_upp - mstar_low;
+
+        Real mdot_stellar_slab = psn_ti.mdot_stellar_norm*mstar_enclosed;
+        Real vol_slab = (4./3.)*M_PI*(pow(rad_slab_upp,3)-pow(rad_slab_low,3));
+        psn_ti.logrho_dot_slab.h_view(i_slab) = log10(mdot_stellar_slab/vol_slab);
+      }
+      psn_ti.logrho_dot_slab.template modify<HostMemSpace>();
+      psn_ti.logrho_dot_slab.template sync<DevMemSpace>();
+    }
+
+    if (restart) return;
     // TurbulenceInit *pturb;
     // pturb = new TurbulenceInit("turb",pmbp, pin);
     // pturb->InitializeModes(1);
@@ -582,6 +631,8 @@ void StratCoolTimeStep(Mesh *pm){
   Real &rin = psn_ti.r_in;
   Real &rbout = psn_ti.rb_out;
   Real r_width_cool = psn_ti.r_width_cool; // parameter for window function to be applied on the cooling
+
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pmbp->punit->temperature_cgs();
 
   // find smallest (e/cooling_rate) in each cell
   Kokkos::parallel_reduce("srcterms_cooling_newdt",
@@ -634,7 +685,7 @@ void StratCoolTimeStep(Mesh *pm){
       eint = w0(m,ITM,k,j,i)*w0(m,IDN,k,j,i)/gm1;
     }
 
-    Real lambda_cooling = ISMCoolFn(temp)/cooling_unit;
+    Real lambda_cooling = ISMCoolFn(temp,T_floor_cool_cgs)/cooling_unit;
     Real gamma_heating = heating_rate/heating_unit;
 
     // add a tiny number
@@ -675,6 +726,8 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
 
   if (psn_ti.use_sn_heating) AddSNHeating(pm,bdt,u0,w0,eos_data);
   // std::cout << "User srcs added" << std::endl;
+  if (psn_ti.use_stellar_mass_loss) AddStellarMdot(pm,bdt,u0,w0,eos_data);
+
   if (psn_ti.use_equ_heating) AddEquHeating(pm,bdt,u0,w0,eos_data);
 
   if (psn_ti.use_mdot_heating) AddMdotHeating(pm,bdt,u0,w0,eos_data);
@@ -1040,6 +1093,8 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   bool use_dens_ceiling = psn_ti.use_dens_ceiling;
   Real dens_ceiling = psn_ti.dens_ceiling;
 
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pmbp->punit->temperature_cgs();
+
   int nsubcycle=0, nsubcycle_count=0;
   Kokkos::parallel_reduce("cooling", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, int &sum0, int &sum1) {
@@ -1099,7 +1154,7 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
     
     while (sub_cycling) {
-      Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+      Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
       Real cooling_heating =  window * dens * (dens * lambda_cooling - gamma_heating);
 
       // Do not cool if density is above the density ceiling value
@@ -1247,6 +1302,9 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
 
+  int nhydro = pm->pmb_pack->phydro->nhydro;
+  int nscalars = pm->pmb_pack->phydro->nscalars;
+
   Real r_width_cool = psn_ti.r_width_cool; // parameter for window function to be applied on the cooling
   Real &rbin = psn_ti.rb_in;
   Real &rin = psn_ti.r_in;
@@ -1263,8 +1321,8 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real use_e = eos_data.use_e;
   Real gamma = eos_data.gamma;
   Real gm1 = gamma - 1.0;
-  // Edited till here May 3 2023
 
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pmbp->punit->temperature_cgs();
 
   Real beta = bdt/pm->dt; // Ratio between RK time step and code time-step
 
@@ -1281,6 +1339,8 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real max_temp = std::numeric_limits<Real>::min();
   Real max_eint = std::numeric_limits<Real>::min();
   Real tot_mass = 0.;
+  Real tot_tracer_mass1 = 0.;
+  Real tot_tracer_mass2 = 0.;
   Real tot_eint = 0.;
   Real totcoolrate = 0.0;
 
@@ -1288,7 +1348,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Kokkos::parallel_reduce("diagnostic", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, Real &min_dt, Real &min_d, Real &min_v, Real &min_t,
   Real &min_e, Real &max_d, Real &max_v, Real &max_t, Real &max_e, Real &tot_m, 
-  Real &tot_e, Real &totcoolrate_, Real &min_dx, Real &max_dx) {
+  Real &tot_trc_m1, Real &tot_trc_m2, Real &tot_e, Real &totcoolrate_, Real &min_dx, Real &max_dx) {
     // compute m,k,j,i indices of thread and call function
     int m = (idx)/nkji;
     int k = (idx - m*nkji)/nji;
@@ -1344,6 +1404,11 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     max_t = fmax(temp, max_t);
     max_e = fmax(eint, max_e);
     tot_m += dens*vol;
+    // add passive scalars
+    if(nscalars>=1){
+      tot_trc_m1 += w0(m,nhydro,k,j,i)*vol;
+      if(nscalars>=2) tot_trc_m2 += w0(m,nhydro+1,k,j,i)*vol;
+    }
     tot_e += w0(m,IEN,k,j,i)*vol;
 
     Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
@@ -1361,7 +1426,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     }
 
     //use temperature in cgs unit
-    Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
+    Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
     totcoolrate_ += vol * dens * dens * window * lambda_cooling;
 
   }, Kokkos::Min<Real>(dtnew),
@@ -1374,6 +1439,8 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
      Kokkos::Max<Real>(max_temp),
      Kokkos::Max<Real>(max_eint),
      Kokkos::Sum<Real>(tot_mass), 
+     Kokkos::Sum<Real>(tot_tracer_mass1), 
+     Kokkos::Sum<Real>(tot_tracer_mass2), 
      Kokkos::Sum<Real>(tot_eint),
      Kokkos::Sum<Real>(totcoolrate),
      Kokkos::Min<Real>(dxmin),
@@ -1391,6 +1458,8 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   MPI_Allreduce(m_min, gm_min, 9, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_max, gm_max, 4, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &tot_mass, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &tot_tracer_mass1, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &tot_tracer_mass2, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &tot_eint, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &totcoolrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &dxmin, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
@@ -1415,16 +1484,16 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
               << " min_v=" << min_vtot*pmbp->punit->velocity_cgs()    << " max_v=" << max_vtot*pmbp->punit->velocity_cgs()    << std::endl
               << " min_T=" << min_temp*pmbp->punit->temperature_cgs() << " max_T=" << max_temp*pmbp->punit->temperature_cgs() << std::endl
               << " min_e=" << min_eint << " max_e=" << max_eint << std::endl
-              << " tot_m=" << tot_mass << " tot_e=" << tot_eint << std::endl
+              << " tot_m=" << tot_mass << " tot_trc_m1=" << tot_tracer_mass1 << std::endl
+              << " tot_trc_m2=" << tot_tracer_mass2 << " tot_e=" << tot_eint << std::endl
               << " dt_temp=" << dtnew   << " dt_hyd=" << dt_hyd << std::endl
               << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
               << " dt_user=" << dt_user 
               << " totcoolrate=" << totcoolrate << std::endl;
               // << " inst_hc_ratio=" << psn_ti.hrate_sn/(totcoolrate+std::numeric_limits<Real>::min()) << std::endl;
-    if(pm->ncycle == 0){
-      std::cout << "dxmin = " << dxmin << std::endl;
-      std::cout << "dxmax = " << dxmax << std::endl;
-    } 
+
+    std::cout << "dxmin = " << dxmin << std::endl;
+    std::cout << "dxmax = " << dxmax << std::endl;
   }
   return;
 }
@@ -1435,133 +1504,184 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 //! \brief Sets user-defined history output
 // Develop this later
 void UserHistOutput(HistoryData *pdata, Mesh *pm) {
-  // int n0 = pdata->nhist;
-  // int nuser = 5;
-  // pdata->nhist = nuser;
-  //   // std::cout << "nhist = " << pdata->nhist << std::endl;
-  // if (pdata->nhist > NHISTORY_VARIABLES) {
-  //   std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-  //             << std::endl << "User history function specified pdata->nhist larger than"
-  //             << " NHISTORY_VARIABLES" << std::endl;
-  //   exit(EXIT_FAILURE);
-  // }
-  // pdata->label[n0+0] = "E-int";
-  // pdata->label[n0+1] = "Coolr ";
-  // pdata->label[n0+2]= "Heatr_sn ";
-  // pdata->label[n0+3]= "Heatr_equ ";
-  // pdata->label[n0+4]= "Heatr_mdot ";
-  // //pdata->label[n0+1] = "Mdot ";
-  // EOS_Data &eos = pm->pmb_pack->phydro->peos->eos_data;
-  // Real use_e = eos.use_e;
-  // Real gm1 = eos.gamma - 1.0;
-  // // capture class variables for kernel
-  // //auto &u0_ = pm->pmb_pack->phydro->u0;
-  // auto &w0 = pm->pmb_pack->phydro->w0;
-  // auto &size = pm->pmb_pack->pmb->mb_size;
+  const int nhist_user = 11;
+  pdata->nhist = nhist_user;
+    // std::cout << "nhist = " << pdata->nhist << std::endl;
+  if (pdata->nhist > NHISTORY_VARIABLES) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "User history function specified pdata->nhist larger than"
+              << " NHISTORY_VARIABLES" << std::endl;
+    exit(EXIT_FAILURE);
+  }
+  const char *data_label[nhist_user] = {
+    "Mtot", "Etot ", "Coolr ", "Mdot_in", "Edot_in ", "Mdot_out ", "Edot_out ", 
+    "Mtot_scalar ", "Mdot_sn ", "Heatr_sn ", "Edot_equ "
+  };
+  for (int n=0; n<nhist_user; ++n) {
+    pdata->label[n] = data_label[n];
+  }
 
-  // // loop over all MeshBlocks in this pack
-  // auto &indcs = pm->pmb_pack->pmesh->mb_indcs;
-  // int is = indcs.is; int nx1 = indcs.nx1;
-  // int js = indcs.js; int nx2 = indcs.nx2;
-  // int ks = indcs.ks; int nx3 = indcs.nx3;
-  // const int nmkji = (pm->pmb_pack->nmb_thispack)*nx3*nx2*nx1;
-  // const int nkji = nx3*nx2*nx1;
-  // const int nji  = nx2*nx1;
-  // array_sum::GlobalSum sum_this_mb;
-  // // store data into hdata array
-  // for (int n=0; n<NREDUCTION_VARIABLES; ++n) {
-  //   sum_this_mb.the_array[n] = 0.0;
-  // }
+  EOS_Data &eos = pm->pmb_pack->phydro->peos->eos_data;
+  Real use_e = eos.use_e;
+  Real gm1 = eos.gamma - 1.0;
+  Real gamma = eos.gamma;
+  // capture class variables for kernel
+  // auto &u0_ = pm->pmb_pack->phydro->u0;
+  auto &w0 = pm->pmb_pack->phydro->w0;
+  auto &size = pm->pmb_pack->pmb->mb_size;
+
+  // loop over all MeshBlocks in this pack
+  auto &indcs = pm->pmb_pack->pmesh->mb_indcs;
+  int is = indcs.is; int nx1 = indcs.nx1;
+  int js = indcs.js; int nx2 = indcs.nx2;
+  int ks = indcs.ks; int nx3 = indcs.nx3;
+  const int nmkji = (pm->pmb_pack->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+  array_sum::GlobalSum sum_this_mb;
+  // store data into hdata array
+  for (int n=0; n<NREDUCTION_VARIABLES; ++n) {
+    sum_this_mb.the_array[n] = 0.0;
+  }
   // // int bins_heat  = psn_ti.bins_heat; // number of slabs into which SN will be distributed
-  // Real &rbin = psn_ti.rb_in;
-  // Real &rin = psn_ti.r_in;
-  // Real &rbout = psn_ti.rb_out;
-  // Real r_width_cool = psn_ti.r_width_cool; // parameter for window function to be applied on the cooling
+  Real &rbin = psn_ti.rb_in;
+  Real &rin = psn_ti.r_in;
+  Real &rbout = psn_ti.rb_out;
+  Real r_width_cool = psn_ti.r_width_cool; // parameter for window function to be applied on the cooling
 
   // // For calculating the cooling rate
-  // Real temp_unit = pm->pmb_pack->punit->temperature_cgs();
-  // Real n_unit = pm->pmb_pack->punit->density_cgs()/pm->pmb_pack->punit->mu()
-  //               /pm->pmb_pack->punit->atomic_mass_unit_cgs;
-  // Real cooling_unit = pm->pmb_pack->punit->pressure_cgs()/pm->pmb_pack->punit->time_cgs()
-  //                     /n_unit/n_unit;
+  Real temp_unit = pm->pmb_pack->punit->temperature_cgs();
+  Real n_unit = pm->pmb_pack->punit->density_cgs()/pm->pmb_pack->punit->mu()
+                /pm->pmb_pack->punit->atomic_mass_unit_cgs;
+  Real cooling_unit = pm->pmb_pack->punit->pressure_cgs()/pm->pmb_pack->punit->time_cgs()
+                      /n_unit/n_unit;
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pm->pmb_pack->punit->temperature_cgs();
+  Real T_cold = psn_ti.T_cold;
+  Real T_hot  = psn_ti.T_hot;
 
-  // Kokkos::parallel_reduce("UserHistSums",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  // KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum) {
-  //   // compute n,k,j,i indices of thread
-  //   int m = (idx)/nkji;
-  //   int k = (idx - m*nkji)/nji;
-  //   int j = (idx - m*nkji - k*nji)/nx1;
-  //   int i = (idx - m*nkji - k*nji - j*nx1) + is;
-  //   k += ks;
-  //   j += js;
+  int nhydro = pm->pmb_pack->phydro->nhydro;
+  int nscalars = pm->pmb_pack->phydro->nscalars;
 
-  //   Real &x1min = size.d_view(m).x1min;
-  //   Real &x1max = size.d_view(m).x1max;
-  //   int nx1 = indcs.nx1;
-  //   Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+  Kokkos::parallel_reduce("UserHistSums",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum) {
+    // compute n,k,j,i indices of thread
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
 
-  //   Real &x2min = size.d_view(m).x2min;
-  //   Real &x2max = size.d_view(m).x2max;
-  //   int nx2 = indcs.nx2;
-  //   Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+    Real &x1min = size.d_view(m).x1min;
+    Real &x1max = size.d_view(m).x1max;
+    Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
 
-  //   Real &x3min = size.d_view(m).x3min;
-  //   Real &x3max = size.d_view(m).x3max;
-  //   int nx3 = indcs.nx3;
-  //   Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+    Real &x2min = size.d_view(m).x2min;
+    Real &x2max = size.d_view(m).x2max;
+    Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
 
-  //   Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-  //   Real r_min = fmax(rin, rbin);
-  //   Real window = 1.0;
-  //   // We taper off cooling at boundary/sink zones using a window function
-  //   if (r_min <= rad && rad <= rbout) window = 1.0;
-  //   else if (rad > rbout){
-  //     Real abs_r = (rad/rbout -1.0)/(r_width_cool/rbout);
-  //     window = exp(-abs_r * abs_r);
-  //   }
-  //   else if (rad < r_min){
-  //     Real abs_r = (1.0 - rad/r_min)/(r_width_cool/r_min);
-  //     window = exp(-abs_r * abs_r);
-  //   }
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
-  //   Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+    Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
+    Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-  //   Real dens = w0(m,IDN,k,j,i);
-  //   //Real momsqr = SQR(u0_(m,IM1,k,j,i))+SQR(u0_(m,IM2,k,j,i))+SQR(u0_(m,IM3,k,j,i));
-  //   //Real temp = gm1 * (u0_(m,IEN,k,j,i) - momsqr/u0_(m,IDN,k,j,i)) / u0_(m,IDN,k,j,i);
-  //   Real temp = 0.0;
-  //   Real eint = 0.0;
-  //   if (use_e) {
-  //     temp = w0(m,IEN,k,j,i)/dens*gm1;
-  //     eint = w0(m,IEN,k,j,i);
-  //   } else {
-  //     temp = w0(m,ITM,k,j,i);
-  //     eint = w0(m,ITM,k,j,i)*dens/gm1;
-  //   }
+    Real dens=1.0, temp = 1.0, eint = 1.0, ekin=1.0, etot = 1.0; 
 
-  //   // To calculate cooling rate
-  //   Real lambda_cooling = ISMCoolFn(temp*temp_unit)/cooling_unit;
-  //   Real cooling_rate =  dens * dens * lambda_cooling * window;
+    dens = w0(m,IDN,k,j,i);
+    Real velx = w0(m,IVX,k,j,i);
+    Real vely = w0(m,IVY,k,j,i);
+    Real velz = w0(m,IVZ,k,j,i);
 
+    Real dx = size.d_view(m).dx1;
+    Real dy = size.d_view(m).dx2;
+    Real dz = size.d_view(m).dx3;
 
-  //   // Hydro conserved variables:
-  //   array_sum::GlobalSum hvars;
-  //   hvars.the_array[0] = eint*vol;
-  //   hvars.the_array[1] = cooling_rate*vol;
-  //   // The calculation below assumes that totvol=1.0 in code units
+    dens = w0(m,IDN,k,j,i);
+    Real Mtot = dens*vol;
+    Real Mtot_scalar = 0.0;
 
-  //   // fill rest of the_array with zeros, if nhist < NHISTORY_VARIABLES
-  //   for (int n=nuser; n<NREDUCTION_VARIABLES; ++n) {
-  //     hvars.the_array[n] = 0.0;
-  //   }
-  //   // sum into parallel reduce
-  //   mb_sum += hvars;
-  // }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb));
+    // add passive scalars
+    if(nscalars>=1){
+      for (int n=nhydro; n<(nhydro+1); ++n) {
+        Real scalar_dens = w0(m,n,k,j,i);
+        Mtot_scalar += scalar_dens*vol;
+      }
+    }
+    Real velr = (velx*x1v+vely*x2v+velz*x3v)/rad;
+    //Real momsqr = SQR(u0_(m,IM1,k,j,i))+SQR(u0_(m,IM2,k,j,i))+SQR(u0_(m,IM3,k,j,i));
+    //Real temp = gm1 * (u0_(m,IEN,k,j,i) - momsqr/u0_(m,IDN,k,j,i)) / u0_(m,IDN,k,j,i);
+    if (use_e) {
+      temp = w0(m,IEN,k,j,i)/dens*gm1;
+      eint = w0(m,IEN,k,j,i);
+    } else {
+      temp = w0(m,ITM,k,j,i);
+      eint = w0(m,ITM,k,j,i)*dens/gm1;
+    }
 
-  // // store data into hdata array
-  // for (int n=0; n<nuser; ++n) {
-  //   pdata->hdata[n0+n] = sum_this_mb.the_array[n];
-  // }
+    ekin = dens * (SQR(velx)+SQR(vely)+SQR(velz));
+    etot = eint+ekin;
+    Real Etot = etot*vol;
+    Real work = (gamma-1.0)*eint;
+
+    // To calculate cooling rate
+    Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
+    Real cooling_rate =  dens * dens * lambda_cooling;
+    Real Coolr = cooling_rate*vol;
+
+    Real Mdot_in = 0.0;
+    Real Edot_in = 0.0;
+    if (rad>rbin && rad<rbin*1.1) {
+      Mdot_in = dens*vol*velr/(rbin*0.1);
+      Edot_in = (etot+(gamma-1.0)*eint)*vol*velr/(rbin*0.1);
+    }
+
+    Real Mdot_out = 0.0;
+    Real Edot_out = 0.0;
+    if (rad>0.9*rbout && rad<rbout) {
+      Mdot_out = dens*vol*velr/(rbout*0.1);
+      Edot_out = (etot+(gamma-1.0)*eint)*vol*velr/(rbout*0.1);
+    }
+
+    // Hydro conserved variables:
+    array_sum::GlobalSum hvars;
+
+    hvars.the_array[0] = Mtot;
+    hvars.the_array[1] = Etot;
+    hvars.the_array[2] = Coolr;
+    hvars.the_array[3] = Mdot_in;
+    hvars.the_array[4] = Edot_in;
+    hvars.the_array[5] = Mdot_out;
+    hvars.the_array[6] = Edot_out;
+    hvars.the_array[7] = Mtot_scalar;
+
+    // fill rest of the_array with zeros, if nhist < NHISTORY_VARIABLES
+    for (int n=nhist_user; n<NREDUCTION_VARIABLES; ++n) {
+      hvars.the_array[n] = 0.0;
+    }
+
+    // sum into parallel reduce
+    mb_sum += hvars;
+  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb));
+
+  // store data into hdata array
+  for (int n=0; n<8; ++n) {
+    pdata->hdata[n] = sum_this_mb.the_array[n];
+  }
+  if (global_variable::my_rank == 0){
+    Real mdot_sn = 0.0;
+    mdot_sn = psn_ti.tot_n_sn*psn_ti.m_sn/pm->dt;
+    Real heat_rate_sn = psn_ti.tot_n_sn*psn_ti.e_sn/pm->dt;
+    pdata->hdata[8] = mdot_sn;
+    pdata->hdata[9] = heat_rate_sn;
+
+    if(psn_ti.use_equ_heating) pdata->hdata[10] = psn_ti.hrate_equ;
+    else pdata->hdata[10] = 0.0;
+  }
+  else{
+    for (int index=8; index<nhist_user; index++) pdata->hdata[index] = 0.0;
+  }
   return;
 }
 
@@ -1583,6 +1703,9 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
+
+  int &nhydro = pmbp->phydro->nhydro;
+  int &nscalars = pmbp->phydro->nscalars;
 
   // If we are using RK3 or similar methods, then we only  inject a 
   // beta fraction of the mass or energy in the sub-time steps.
@@ -1607,13 +1730,14 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   DualArray1D<Real> xcenter_sn;
   Kokkos::realloc(xcenter_sn, 3);
 
-  Real pi = 3.141592653589793; // Check if this is set as a global constant
+  // auto &mstar_enclosed = psn_ti.mstar_enclosed;
+
   // First we loop over slabs along the radial direction
   int tot_sn = 0; // to store total number of supernovae injected in this time step
   Real ratio_slab = pow((rbout/r_min), 1./(bins_heat+1.)); 
   for(int i_slab = 0; i_slab < bins_heat; i_slab ++){
 
-    // Real rad_slab = r_min * pow(ratio_slab, i_slab+0.5);
+    Real rad_slab = r_min * pow(ratio_slab, i_slab+0.5);
     Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
     Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
 
@@ -1631,7 +1755,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     tot_sn += n_sn;
     if(n_sn>0 && pm->ncycle>0){
 
-      if(global_variable::my_rank == 0 && beta > 0.99) std::cout << "i_slab " << i_slab << " n_sn " << n_sn << std::endl;
+      if(global_variable::my_rank == 0 && beta > 0.99 && pm->ncycle % psn_ti.ndiag == 0) std::cout << "i_slab " << i_slab << " n_sn " << n_sn << std::endl;
       // first generate co-ordinates for each supernova to be injected
       // Initialise the location of SN injection points
       // We shall generate the x1, x2 and x3 center of the supernovae using 
@@ -1644,24 +1768,22 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         if (global_variable::my_rank == 0){
           for (int dirn = 0; dirn < 3; dirn++){
             xrand_array[dirn] = Ran2((int64_t*)&seed_sn_);
-            // xrand_array[dirn] = 0.0; // This is just for the test case
           }
         }
   #if MPI_PARALLEL_ENABLED
         MPI_Bcast(xrand_array, 3, MPI_ATHENA_REAL, 0, MPI_COMM_WORLD);
   #endif
         Real rad_sn   = xrand_array[0]*(rad_slab_upp - rad_slab_low) + rad_slab_low;
-        Real theta_sn = xrand_array[1]*pi;
-        Real phi_sn   = xrand_array[2]*2.0*pi;
+        Real theta_sn = acos(1-2.0*xrand_array[1]);
+        Real phi_sn   = xrand_array[2]*2.0*M_PI;
         xcenter_sn_.h_view(0) = rad_sn*sin(theta_sn)*cos(phi_sn); 
         xcenter_sn_.h_view(1) = rad_sn*sin(theta_sn)*sin(phi_sn);
         xcenter_sn_.h_view(2) = rad_sn*cos(theta_sn);
       // Write SN locations into this data file
-        if (global_variable::my_rank == 0 && beta>0.99) {
+        if (global_variable::my_rank == 0 && pm->ncycle % psn_ti.ndiag == 0 && beta>0.99) {
           std :: cout << std::scientific << "rad_sn, " << rad_sn << std :: endl;
-          // std :: cout << std::scientific << "xcenter_sn, " << pm->time << ", " << xcenter_sn_.h_view(0) << 
-          // ", " << xcenter_sn_.h_view(1) << ", " << xcenter_sn_.h_view(2) << 
-          // " rad_sn, " << rad_sn << ", theta_sn " << theta_sn << ", phi_sn " << phi_sn <<"\n";
+          std :: cout << std::scientific << "xcenter_sn, " << pm->time << ", " << xcenter_sn_.h_view(0) << 
+          ", " << xcenter_sn_.h_view(1) << ", " << xcenter_sn_.h_view(2) << "\n";
         }
         xcenter_sn_.template modify<HostMemSpace>();
         xcenter_sn_.template sync<DevExeSpace>();
@@ -1670,8 +1792,11 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         auto r_sn_inner = psn_ti.r_sn_inner;
         auto r_sn_outer = psn_ti.r_sn_outer;
         auto r_core = psn_ti.rad_entry;
+        auto r_inner_core = r_core/4.0;
         Real r_sn = r_sn_outer;
-        if (rad_sn < r_core) r_sn = r_sn_inner; // Inject SN in a smaller SN if inside the central core
+        if (rad_sn < r_inner_core) r_sn = r_sn_inner*0.5; // Inject SN in a smaller SN if inside the central core
+        else if (rad_sn < r_core && rad_sn > r_inner_core) r_sn = r_sn_inner; 
+        else r_sn = r_sn_outer;
         // std::cout << "beta " << beta << std::endl;
         auto m_sn = psn_ti.m_sn*beta;
         auto e_sn = psn_ti.e_sn*beta;
@@ -1789,7 +1914,12 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
             Real dmass_inj_per_cell = m_sn /totvol;
             Real deint_inj_per_cell = e_sn /totvol;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
-            u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+            u0(m,IEN,k,j,i) += deint_inj_per_cell;
+            // u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+            // Add passive scalar into regions where SN are injected
+            for (int n=nhydro; n<(nhydro+1); ++n) {
+              u0(m,n,k,j,i) += dmass_inj_per_cell;
+            }
           }
         });
       } // end loop over n_sn
@@ -1865,6 +1995,158 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     std::cout << "Total number of supernovae injected in this time step = " << tot_sn << std::endl;
     std::cout << "SN energy injection rate in this time step = " << tot_sn*psn_ti.e_sn/pm->dt << std::endl;
   }
+  psn_ti.tot_n_sn = tot_sn;
+
+  return;
+}
+
+
+//----------------------------------------------------------------------------------------
+//! \fn void SourceTerms::AddStellarMdot()
+//! \brief Add SN heating source terms using randomly generated injection points.
+// NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
+void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
+                   const DvceArray5D<Real> &w0, const EOS_Data &eos_data){
+  auto pmbp = pm->pmb_pack;
+  auto &indcs = pm->mb_indcs;
+  auto &size = pmbp->pmb->mb_size;
+  int &nmb = pmbp->nmb_thispack;
+  EOS_Data &eos = pmbp->phydro->peos->eos_data;
+  Real use_e = eos_data.use_e;
+  auto gm1 = eos_data.gamma - 1.0;
+  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
+  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
+  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
+
+  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+
+  // If we are using RK3 or similar methods, then we only  inject a 
+  // beta fraction of the mass or energy in the sub-time steps.
+  Real beta = bdt/pm->dt;
+  int &nhydro = pmbp->phydro->nhydro;
+  int &nscalars = pmbp->phydro->nscalars;
+
+  Real r_width_cool = psn_ti.r_width_cool; // parameter for window function to be applied on the cooling
+  Real &rbin = psn_ti.rb_in;
+  Real &rin = psn_ti.r_in;
+  Real &rbout = psn_ti.rb_out;
+  Real r_min = fmax(rbin, rin);
+  Real mstar = psn_ti.m_star;
+  Real rstar = psn_ti.r_star;
+
+  Real mbh = psn_ti.m_bh;
+  Real mdm = psn_ti.m_dm;
+  Real rdm = psn_ti.r_dm;
+
+  int bins_heat = psn_ti.bins_heat;
+  Real logr0 = psn_ti.logr_heat;
+  Real logh = psn_ti.logh_heat;
+
+  Real sig_v_stellar = psn_ti.sig_v_stellar;
+  Real mdot_stellar_norm = psn_ti.mdot_stellar_norm;
+  Real grav = psn_ti.grav;
+
+  Real rmin_heat = psn_ti.rmin_heat;
+  Real rmax_heat = psn_ti.rmax_heat;
+
+  auto &logrho_dot_slab = psn_ti.logrho_dot_slab;
+  // DualArray1D<Real> logrho_dot_slab; // Array to store mass loss rate from stars
+  // Kokkos::realloc(logrho_dot_slab, bins_heat);
+
+  // // First we loop over slabs along the radial direction
+  
+  // Real ratio_slab = pow((rbout/r_min), 1./(bins_heat+1.));
+  // for(int i_slab = 0; i_slab < bins_heat; i_slab ++){
+
+  //   // Real rad_slab = r_min * pow(ratio_slab, i_slab+0.5);
+  //   Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
+  //   Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
+
+  //   Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
+  //   Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
+  //   Real mstar_enclosed = mstar_upp - mstar_low;
+
+  //   Real mdot_stellar_slab = psn_ti.mdot_stellar_norm*mstar_enclosed;
+  //   Real vol_slab = (4./3.)*M_PI*(pow(rad_slab_upp,3)-pow(rad_slab_low,3));
+  //   logrho_dot_slab.h_view(i_slab) = log10(mdot_stellar_slab/vol_slab);
+  // }
+  // logrho_dot_slab.template modify<HostMemSpace>();
+  // logrho_dot_slab.template sync<DevMemSpace>();
+
+  Real m_stellar_tot = 0.0;
+  Real e_stellar_tot = 0.0;
+
+  Kokkos::parallel_reduce("add_and_sum_mdotstellar", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &m_stellar_tot_, Real &e_stellar_tot_) {
+    // compute n,k,j,i indices of thread
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+    Real &x1min = size.d_view(m).x1min;
+    Real &x1max = size.d_view(m).x1max;
+    int nx1 = indcs.nx1;
+    Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+
+    Real &x2min = size.d_view(m).x2min;
+    Real &x2max = size.d_view(m).x2max;
+    int nx2 = indcs.nx2;
+    Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    int nx3 = indcs.nx3;
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+    Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
+
+    Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+
+    if (rmin_heat <= rad && rad <= rmax_heat) {
+      Real rho_dot = GetRadialVar(logrho_dot_slab,rad,logr0,logh,bins_heat);
+      Real mtot_enclosed = mbh + NFWMass(rad,mstar,rstar) + NFWMass(rad,mdm,rdm);
+      Real v_circ_sq = grav*mtot_enclosed/rad;
+      Real edens_dot = rho_dot*SQR(sig_v_stellar);
+      // Real edens_dot = rho_dot*(SQR(sig_v_stellar)-v_circ_sq);
+      // Real edens_dot = rho_dot*(-v_circ_sq)/4.0;
+      // soft function
+      Real w_dens = w0(m,IDN,k,j,i);
+      Real w_temp = 1.0;
+      if (use_e) {
+        w_temp = w0(m,IEN,k,j,i)/w_dens*gm1;
+      } else {
+        w_temp = w0(m,ITM,k,j,i);
+      }
+      // add soft radius
+      if (rad < 3.0*rmin_heat){
+        edens_dot *= SQR(sin(0.25*M_PI*(rad/rmin_heat-1.0)));
+      }
+      u0(m,IDN,k,j,i) += bdt * rho_dot;
+      u0(m,IEN,k,j,i) += bdt * edens_dot;
+      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      m_stellar_tot_ += bdt * rho_dot * dvol;
+      e_stellar_tot_ += bdt * edens_dot * dvol;
+      if (nscalars>=2){
+        for (int n=nhydro+1; n<(nhydro+2); ++n) {
+          u0(m,n,k,j,i) += bdt * rho_dot;
+        }
+      }
+    }
+  }, Kokkos::Sum<Real>(m_stellar_tot), Kokkos::Sum<Real>(e_stellar_tot));
+
+
+#if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, &m_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &e_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+#endif
+  if (pm->ncycle % psn_ti.ndiag == 0 && global_variable::my_rank == 0 && beta > 0.99){
+    std::cout << "mdot_stellar = " << m_stellar_tot/bdt << std::endl;
+    std::cout << "edot_stellar = " << e_stellar_tot/bdt << std::endl;
+  }
 
   return;
 }
@@ -1915,6 +2197,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
   bool use_hc_equheat = psn_ti.use_hc_equheat;
   Real hc_equheat = psn_ti.hc_equheat;
+  Real T_floor_cool_cgs = psn_ti.T_floor_cool*pmbp->punit->temperature_cgs();
 
   // For calculating SN injection rate (so that we can implement heating balancing cooling)
   // Variables for storing the locations of supernovae
@@ -1983,7 +2266,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         Real u_eint = fmax(u0(m,IEN,k,j,i) - e_k, efloor);
         Real u_temp = gm1*u_eint/u_d;
 
-        Real lambda_cooling = ISMCoolFn(temp_unit*w_temp)/cooling_unit;
+        Real lambda_cooling = ISMCoolFn(temp_unit*w_temp, T_floor_cool_cgs)/cooling_unit;
         // soft function
         lambda_cooling *= exp(-1.0e1*pow(tfloor/w_temp,4.0));
         Real q_cooling = w_dens*w_dens*lambda_cooling;
@@ -2210,7 +2493,7 @@ void AddMdotHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real epsilon = psn_ti.epsilon;
   Real hnorm = epsilon * mdot * SQR(pmbp->punit->speed_of_light());
 
-  if (global_variable::my_rank == 0 && pmbp->pmesh->ncycle % 10 == 0) {
+  if (global_variable::my_rank == 0 && pm->ncycle % psn_ti.ndiag == 0) {
     std::cout << " mdot=" << mdot << " hnorm=" << hnorm << std::endl;
   }
   Kokkos::parallel_reduce("add_and_sum_qheat", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
