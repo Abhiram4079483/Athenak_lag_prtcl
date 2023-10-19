@@ -10,21 +10,21 @@ basename  = SN_radti       # problem ID: basename of output filenames
 <mesh>
 nghost    = 4         # Number of ghost cells
 nx1       = 256       # Number of zones in X1-direction
-x1min     = -32.0     # minimum value of X1
-x1max     = 32.0      # maximum value of X1
+x1min     = -10.0     # minimum value of X1
+x1max     = 10.0      # maximum value of X1
 ix1_bc    = user      # Inner-X1 boundary condition flag
 ox1_bc    = user      # Outer-X1 boundary condition flag
 
 
 nx2       = 256       # Number of zones in X2-direction
-x2min     = -32.0     # minimum value of X2
-x2max     = 32.0      # maximum value of X2
+x2min     = -10.0     # minimum value of X2
+x2max     = 10.0      # maximum value of X2
 ix2_bc    = user      # Inner-X2 boundary condition flag
 ox2_bc    = user      # Outer-X2 boundary condition flag
 
 nx3       = 256       # Number of zones in X3-direction
-x3min     = -32.0     # minimum value of X3
-x3max     = 32.0      # maximum value of X3
+x3min     = -10.0     # minimum value of X3
+x3max     = 10.0      # maximum value of X3
 ix3_bc    = user      # Inner-X3 boundary condition flag
 ox3_bc    = user      # Outer-X3 boundary condition flag
 
@@ -37,8 +37,17 @@ nx3       = 32        # Number of cells in each MeshBlock, X3-dir
 refinement = static    # type of refinement
 
 <refinement1>
-level = 5
-x1min = -2.0 # refine the low entropy core - effective resolution is 8 pc here
+level = 4
+x1min = -0.5 # refine the inner 1 kpc^3 region - effective resolution is 5 pc here
+x1max = 0.5
+x2min = -0.5
+x2max = 0.5
+x3min = -0.5
+x3max = 0.5
+
+<refinement2>
+level = 3
+x1min = -2.0 # refine the low entropy core - effective resolution is 10 pc here
 x1max = 2.0
 x2min = -2.0
 x2max = 2.0
@@ -49,16 +58,16 @@ x3max = 2.0
 evolution  = dynamic  # dynamic/kinematic/static
 integrator = rk2      # time integration algorithm
 cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
-nlim       = -1      # cycle limit
+nlim       = -1       # cycle limit
 tlim       = 30.0    # time limit - 3 Gyr
-ndiag      = 20       # cycles between diagnostic output
+ndiag      = 50       # cycles between diagnostic output
 
 <hydro>
 eos         = ideal   # EOS type
 reconstruct = plm    # spatial reconstruction method
 rsolver     = hllc    # Riemann-solver to be used
 gamma       = 1.66666666667   # gamma = C_p/C_v
-nscalars    = 0       # number of passive scalars in hydro
+nscalars    = 2       # number of passive scalars in hydro
 ism_cooling = false   # turn on ism cooling
 hrate       = 0.      # ism heating rate
 # hrate       = 5e-26   # ism heating rate
@@ -75,28 +84,6 @@ tfloor      = 2.28    # temperature floor in code units, = 10^4.2 K, scales with
 daverage    = 1e-6    # averaging density (larger than or equal to dfloor)
 rdfloor     = 1e-3    # r-dependent density floor at r=1
 
-# for turbulent forcing (currently doesn't work well)
-# <turb> 
-# nlow       = 1      # klow for turbulence energy injection
-# nhigh      = 3      # khigh for trbulence energy injection
-# turb_flag  = 1      # for decaying turbulence
-# turb_count = 2      # we shall inject turbulence in first turb_count time steps only
-# dedt       = 1000.0 # energy injection rate (u**3/2L)
-# expo       = 5./3.  # power-law exponent for isotropic driving
-# seed       = 280496 # seed for turbulence field generation
-# tcorr      = 0.05   # correlation time for turbulence generator, set similar to t_eddy
-
-# <turb_dens1>
-# type  = hydro
-# tcorr = 0.0           # ~ L / 2 pi urms
-# dedt  = 1e-2          # ~ urms^3 / 2 L
-# nlow  = 4
-# nhigh = 12
-# expo  = 0.0
-# n0    = 1             # normalization of wave number
-# turb_flag   = 1       # 1 for decaying
-# turb_count  = 1       # times of turbulence driving
-
 <units>
 length_cgs  = 3.0856775809623245e+21 # 1 kpc
 mass_cgs    = 2.927351611977001e+40  # 1.47e7 Msun, number density cgs is 1.0 cm^-3
@@ -111,7 +98,7 @@ temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
 use_temp_ceiling = true    # switch on use of a ceiling for temperature
 temp_ceiling  = 1e8        # value of temperature ceiling
 user_srcs   = true         # turn on user source terms
-ndiag       = 20           # diagnostic information
+ndiag       = 50           # diagnostic information
 user_hist   = true         # user history output
 hrate       = 0.0          # density dependent heating rate (due to EUV?)
 bins_heat   = 24           # In each radial-slab the mean no of supernovae is the same - should be less than nx3, should divide nx3
@@ -133,19 +120,24 @@ xi_entry    = 1.1          # power law of entropy
 sink_n0     = 5e-3         # density of sink cells
 sink_temp   = 1584.9       # Tcold/10 
 r_in        = 0.00         # inner radius: 0.0 pc
-rb_out      = 32.0         # 32 kpc - user outer boundary for fixed boundary condition
+rb_out      = 10.0         # 10 kpc - user outer boundary for fixed boundary condition
 rb_in       = 0.10         # 100 pc - user inner boundary for fixed boundary condition
 
 # SN heating parameters
-use_sn_heating = true     # switch sn heating on/off
+use_sn_heating = true      # switch sn heating on/off
 e_sn        = 1.0e51       # energy of individual SN event in ergs
 m_sn        = 1.0          # mass injected by each SN event in units of solar mass
-r_sn_inner  = 30.0         # injection radius in pc
-r_sn_outer  = 60.0         # injection radius in pc
+r_sn_inner  = 24.0         # injection radius in pc
+r_sn_outer  = 48.0         # injection radius in pc
 max_n_sn    = 1000         # max number of supernovae allowed per time step
 mom_corr    = false        # parameter to correct for momentum injection while injecting supernovae
 sn1a_per_m_star = 4.4e2    # SN1a rate (per Myr) per stellar mass (normalisation 1e10 M*) (from Scannapieco and Bildsten 2005)
 # hc_ratio    = 1.0          # ratio between inital heating and cooling rate
+
+# stellar mass loss heating parameters
+use_stellar_mass_loss = true # switch on/off heating due to mass loss from AGB stars
+mdot_stellar          = 2.5e-6 # fractional mass loss from evolved stars normalised per Myr
+sig_v_stellar         = 300 # Dispersion velocity of evolved stars in km/s
 
 #parameters for the user-defined cooling function
 cool_subc   = true         # turn on cooling with subcycling
@@ -155,14 +147,14 @@ use_dens_ceiling_cool = true # switch on using density ceiling for the cooling f
 n0_ceiling_cool = 100.0    # value of n0 in particles per cc, above which we set cooling to zero
 
 # equilibrium heating parameters
-use_equ_heating = true     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
+use_equ_heating = false     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
 equ_heat_cycle  = 1        # equilibrium heating rate updated every ncycles
 equ_thot_only  = true      # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
 heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heating
 use_equ_heat_ceiling = true# Ceiling on maximum heating rate due to equilibrium heating
 equ_ceiling_factor = 10.0  # Ratio between maximum equlibrium heating rate and initial cooling rate
 rmin_heat   = 0.10         # minimum radius of heating region in kpc
-rmax_heat   = 32.0         # maximum radius of heating region in kpc
+rmax_heat   = 10.0         # maximum radius of heating region in kpc
 # We may make use of the following parameters
 heat_beg_time = 5.0        # beginning time of imposing global heating
 heat_sof_time = 10.0       # soft time of imposing global heating
@@ -180,11 +172,11 @@ radpow_heat  = -2.0
 file_type   = hst          # history data dump
 data_format = %12.15e      # Optional data format string
 # dt          = 0.01       # time increment between outputs
-dcycle      = 1            # cycle increment between outputs
+dcycle      = 50            # cycle increment between outputs
 
 <output2>
 file_type   = log         # diagnostic data
-dcycle      = 20          # cycle increment between outputs
+dcycle      = 50          # cycle increment between outputs
 
 <output3>
 file_type   = bin         # binary data dump
@@ -195,25 +187,25 @@ dt          = 0.01         # time increment between outputs
 <output4>
 file_type   = rst         # restart data dump
 # dt          = 0.1       # time increment between outputs
-dcycle      = 3200       # cycle increment between outputs
+dcycle      = 1800        # cycle increment between outputs
 
 <output5>
 file_type  = bin            # Binary data dump
 slice_x1   = 0.0            # slice in X1 plane
 id         = slice_x1       # output id tag
 variable   = hydro_w  # variables to be output
-dt         = 0.001          # time increment between outputs
+dt         = 0.002          # time increment between outputs
 
 <output6>
 file_type  = bin            # Binary data dump
 slice_x2   = 0.0            # slice in X2 plane
 id         = slice_x2       # output id tag
 variable   = hydro_w  # variables to be output
-dt         = 0.001          # time increment between outputs
+dt         = 0.002          # time increment between outputs
 
 <output7>
 file_type  = bin            # Binary data dump
 slice_x3   = 0.0            # slice in X3 plane
 id         = slice_x3       # output id tag
 variable   = hydro_w  # variables to be output
-dt         = 0.001          # time increment between outputs
+dt         = 0.002          # time increment between outputs
