@@ -474,7 +474,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     Real totcoolrate = 0.0;
     Real totvol = 0.0;
     if (global_variable::my_rank == 0) std::cout << "Now calculating total initial cooling rate" << std::endl;
-
+    seed_perturb += nmkji*global_variable::my_rank;
     // Now calculate total cooling rate using a global sum
     Kokkos::parallel_reduce("PgenTotCoolRate", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
     KOKKOS_LAMBDA(const int &idx, Real &totcoolrate_, Real &totvol_) {
@@ -509,7 +509,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       if (!restart){
         u0(m,IDN,k,j,i) = rho;
         if(sigma_perturb > FLT_MIN){
-          u0(m,IDN,k,j,i) *= (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb)));
+          int64_t seed_perturb_loc = seed_perturb+idx;
+          u0(m,IDN,k,j,i) *= (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb_loc)));
+          // auto rand_gen = rand_pool64.get_state();  // get random number state this thread
+          // u0(m,IDN,k,j,i) += rho*(1.0+sigma_perturb*(rand_gen.frand() - 0.5));
         } 
         u0(m,IM1,k,j,i) = 0.0;
         u0(m,IM2,k,j,i) = 0.0;
@@ -2327,6 +2330,7 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       int64_t seed_sn_ = -pm->ncycle-1; // seed for generating SN
       // Generate number of SN for a particular time step using a Poisson distribution
       std::default_random_engine generator;
+      generator.seed(seed_sn_);
       std::poisson_distribution<int> distribution(expmean_n_sn); 
       n_sn_arr.h_view(i_slab) = fmin(distribution(generator), psn_ti.max_n_sn);
       tot_n_sn += n_sn_arr.h_view(i_slab);
