@@ -38,6 +38,9 @@ class TurbulenceDriver {
   Real tcorr, dedt;
   Real expo, exp_prl, exp_prp;
   int driving_type;
+  Real dt_turb_update;
+  // Real t_last_update;
+  int n_turb_updates_yet;
 
   // functions
   void IncludeInitializeModesTask(TaskList &tl, TaskID start);
