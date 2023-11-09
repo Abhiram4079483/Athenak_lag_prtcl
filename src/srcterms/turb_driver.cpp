@@ -31,7 +31,8 @@
 TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   pmy_pack(pp),
   force("force",1,1,1,1,1),
-  force_tmp("force_tmp",1,1,1,1,1),
+  force_tmp1("force_tmp1",1,1,1,1,1),
+  force_tmp2("force_tmp2",1,1,1,1,1),
   xccc("xccc",1),xccs("xccs",1),xcsc("xcsc",1),xcss("xcss",1),
   xscc("xscc",1),xscs("xscs",1),xssc("xssc",1),xsss("xsss",1),
   yccc("yccc",1),yccs("yccs",1),ycsc("ycsc",1),ycss("ycss",1),
@@ -49,7 +50,8 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   int ncells3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*(indcs.ng)) : 1;
 
   Kokkos::realloc(force, nmb, 3, ncells3, ncells2, ncells1);
-  Kokkos::realloc(force_tmp, nmb, 3, ncells3, ncells2, ncells1);
+  Kokkos::realloc(force_tmp1, nmb, 3, ncells3, ncells2, ncells1);
+  Kokkos::realloc(force_tmp2, nmb, 3, ncells3, ncells2, ncells1);
 
   // range of modes including, corresponding to kmin and kmax
   nlow = pin->GetOrAddInteger("turb_driving", "nlow", 1);
@@ -67,6 +69,10 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   // update time for the turbulence driver
   dt_turb_update=pin->GetOrAddReal("turb_driving","dt_turb_update",0.01);
 
+  if (global_variable::my_rank == 0){
+    std::cout << "Initialising turbulence driving module" << std::endl << 
+    " dedt = " << dedt << "tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
+  } 
   n_turb_updates_yet = 0;
 
   Real nlow_sqr = nlow*nlow;
@@ -165,11 +171,12 @@ void TurbulenceDriver::Initialize() {
   int &nx2 = indcs.nx2;
   int &nx3 = indcs.nx3;
 
-  auto force_ = force;
+  auto force_tmp1_ = force_tmp1;
+  auto force_tmp2_ = force_tmp2;
   par_for("force_init_pgen",DevExeSpace(),
           0,nmb-1,0,2,0,ncells3-1,0,ncells2-1,0,ncells1-1,
   KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
-    force_(m,n,k,j,i) = 0.0;
+    force_tmp1_(m,n,k,j,i) = 0.0;
   });
 
   rstate.idum = -1;
@@ -320,7 +327,7 @@ void TurbulenceDriver::IncludeAddForcingTask(TaskList &tl, TaskID start) {
 // \brief Initializes driving, and so is only executed once at start of calc.
 // Cannot be included in constructor since (it seems) Kokkos::par_for not allowed in cons.
 
-TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
+TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
   Mesh *pm = pmy_pack->pmesh;
   auto &indcs = pmy_pack->pmesh->mb_indcs;
   int is = indcs.is, ie = indcs.ie;
@@ -380,30 +387,17 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
   for(int i_turb_update = n_turb_updates_yet; i_turb_update < n_turb_updates_reqd; i_turb_update++){
     if (global_variable::my_rank == 0) std::cout << "i_turb_update = " << i_turb_update << std::endl;
 
-    auto force_tmp_ = force_tmp;
+    auto force_tmp2_ = force_tmp2;
     int &nmb = pmy_pack->nmb_thispack;
 
-    // update force if number of required steps is greater than 1
-    if (i_turb_update>n_turb_updates_yet){
-      auto force_ = force;
-      Real fcorr=exp(-(dt_turb_update/tcorr)); // We'll make sure that the code time step is smaller than dt_turb_update
-      Real gcorr=sqrt(1.0-fcorr*fcorr);
-      par_for("OU_process", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
-        force_(m,n,k,j,i) = fcorr*force_(m,n,k,j,i) + gcorr*force_tmp_(m,n,k,j,i);
-      });
-
-      // if (global_variable::my_rank == 0) std::cout << "force_ updated." << std::endl;
-
-    }
 
     // Zero out new force array
     par_for("force_init", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
-      force_tmp_(m,n,k,j,i) = 0.0;
+      force_tmp2_(m,n,k,j,i) = 0.0;
     });
 
-    // if (global_variable::my_rank == 0) std::cout << "force_tmp_ zeroed." << std::endl;
+    // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;
 
     int nmode = 0;
     int nkx, nky, nkz, nsqr;
@@ -691,36 +685,50 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
     for (int n=0; n<mode_count_; n++) {
       par_for("force_compute", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        force_tmp_(m,0,k,j,i) += xccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xcsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xcss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,0,k,j,i) += xsss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xcsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xcss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,0,k,j,i) += xsss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
 
-        force_tmp_(m,1,k,j,i) += yccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,1,k,j,i) += yccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,1,k,j,i) += ycsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,1,k,j,i) += ycss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,1,k,j,i) += yscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,1,k,j,i) += yscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,1,k,j,i) += yssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,1,k,j,i) += ysss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += yccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += yccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += ycsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += ycss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += yscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += yscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += yssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,1,k,j,i) += ysss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
 
-        force_tmp_(m,2,k,j,i) += zccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zcsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zcss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp_(m,2,k,j,i) += zsss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zcsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zcss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
+        force_tmp2_(m,2,k,j,i) += zsss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
       });
     }
-    // if (global_variable::my_rank == 0) std::cout << "force_tmp_ computed." << std::endl;
+    // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ computed." << std::endl;
     // Let's skip the momentum subtraction during restarts -- or alternatively move this to add force
+    Real fcorr, gcorr;
+    if ((tcorr <= 1e-6) || (i_turb_update==0)) {  // use whitenoise
+      fcorr = 0.0;
+      gcorr = 1.0;
+    } else {
+      fcorr = std::exp(-dt_turb_update/tcorr);
+      gcorr = std::sqrt(1.0 - fcorr*fcorr);
+    }
+    // update force if number of required steps is greater than 1
+    auto force_tmp1_ = force_tmp1;
+    par_for("OU_process", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
+      force_tmp1_(m,n,k,j,i) = fcorr*force_tmp1_(m,n,k,j,i) + gcorr*force_tmp2_(m,n,k,j,i);
+    });
   } // end of for loop over i_turb_update
   n_turb_updates_yet = n_turb_updates_reqd;
   return TaskStatus::complete;
@@ -729,7 +737,7 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
 //----------------------------------------------------------------------------------------
 //! \fn apply forcing
 
-TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
+TaskStatus TurbulenceDriver::AddForcing(Driver *pdriver, int stage) {
   Mesh *pm = pmy_pack->pmesh;
   auto &indcs = pmy_pack->pmesh->mb_indcs;
   int is = indcs.is, ie = indcs.ie;
@@ -745,50 +753,43 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   int &gnx3 = gindcs.nx3;
 
   Real dt = pm->dt;
-  Real current_time = pm->time;
-  int n_turb_updates_reqd = (int) (current_time/dt_turb_update) + 1;
-  Real fcorr, gcorr;
-  if ((tcorr <= 1e-6) || (n_turb_updates_reqd <= n_turb_updates_yet)) {  // use whitenoise
-    fcorr = 0.0;
-    gcorr = 1.0;
-  } else {
-    fcorr = std::exp(-dt_turb_update/tcorr);
-    gcorr = std::sqrt(1.0 - fcorr*fcorr);
-  }
+  Real bdt = (pdriver->beta[stage-1])*dt;
 
   EquationOfState *peos;
 
   DvceArray5D<Real> u0, u0_;
-  DvceArray5D<Real> w0;
+  DvceArray5D<Real> w0, w0_;
   DvceFaceFld4D<Real> *bcc0;
   if (pmy_pack->phydro != nullptr) u0 = (pmy_pack->phydro->u0);
+  if (pmy_pack->phydro != nullptr) w0 = (pmy_pack->phydro->w0);
   if (pmy_pack->phydro != nullptr) peos = (pmy_pack->phydro->peos);
   if (pmy_pack->pmhd != nullptr) u0 = (pmy_pack->pmhd->u0);
+  if (pmy_pack->pmhd != nullptr) w0 = (pmy_pack->pmhd->w0);
   if (pmy_pack->pmhd != nullptr) bcc0 = &(pmy_pack->pmhd->b0);
   if (pmy_pack->pmhd != nullptr) peos = pmy_pack->pmhd->peos;
   bool flag_twofl = false;
   if (pmy_pack->pionn != nullptr) {
     u0 = (pmy_pack->phydro->u0);
     u0_ = (pmy_pack->pmhd->u0);
+    w0 = (pmy_pack->phydro->w0);
+    w0_ = (pmy_pack->pmhd->w0);
     flag_twofl = true;
   }
 
   bool flag_relativistic = pmy_pack->pcoord->is_special_relativistic;
-  if (flag_relativistic) {
-    if (pmy_pack->phydro != nullptr) w0 = (pmy_pack->phydro->w0);
-    if (pmy_pack->pmhd != nullptr) w0 = (pmy_pack->pmhd->w0);
-  }
 
   auto force_ = force;
-  auto force_tmp_ = force_tmp;
+  auto force_tmp1_ = force_tmp1;
 
+  // Copy values of force_tmp1 into force array
+  // perform operations such as normalisation, 
+  // momentum subtraction directly on the force array
   par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    force_(m,0,k,j,i) = fcorr*force_(m,0,k,j,i) + gcorr*force_tmp_(m,0,k,j,i);
-    force_(m,1,k,j,i) = fcorr*force_(m,1,k,j,i) + gcorr*force_tmp_(m,1,k,j,i);
-    force_(m,2,k,j,i) = fcorr*force_(m,2,k,j,i) + gcorr*force_tmp_(m,2,k,j,i);
+    force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
+    force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
+    force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
   });
-
 
   const int nmkji = nmb*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
@@ -834,8 +835,9 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
 
   t0 = 0.0;
   t1 = 0.0;
+  Real totvol=0.0;
   Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-  KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1) {
+  KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
     // compute n,k,j,i indices of thread
     int m = (idx)/nkji;
     int k = (idx - m*nkji)/nji;
@@ -855,13 +857,14 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
       mom2 += u0_(m,IM2,k,j,i);
       mom3 += u0_(m,IM3,k,j,i);
     }
-    Real v1 = force_(m,0,k,j,i);
-    Real v2 = force_(m,1,k,j,i);
-    Real v3 = force_(m,2,k,j,i);
+    Real a1 = force_(m,0,k,j,i);
+    Real a2 = force_(m,1,k,j,i);
+    Real a3 = force_(m,2,k,j,i);
 
-    sum_t0 += den*(v1*v1+v2*v2+v3*v3)*vol;
-    sum_t1 += mom1*v1+mom2*v2+mom3*v3*vol;
-  }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1));
+    sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*bdt*vol;
+    sum_t1 += mom1*a1+mom2*a2+mom3*a3*vol;
+    totvol_ += vol;
+  }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
 
 #if MPI_PARALLEL_ENABLED
   m[0] = t0; m[1] = t1;
@@ -870,13 +873,18 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
 #endif
 
   t0 = std::max(t0, 1.0e-20);
-  t1 = std::max(t1, 1.0e-20);
+  
+  if(fabs(t1)<1e-20){
+    if(t1>=0) t1=1e-20;
+    else t1=-1e-20;
+  } 
+  // t1 = std::max(t1, 1.0e-20);
 
-  Real m0 = 0.5*t0*dt;
+  Real m0 = t0;
   Real m1 = t1;
   // Real m0 = t0, m1 = t1;
   // Real dvol = 1.0/(gnx1*gnx2*gnx3);
-  // m0 = 0.5*m0*dvol*dt;
+  // m0 = 0.5*m0*dvol*bdt;
   // m1 = m1*dvol;
 
   Real s;
@@ -885,8 +893,15 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   } else {
     s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
   }
+  // s = dedt*totvol/m1;
   if (m0 == 0.0) s = 0.0;
 
+  // if (global_variable::my_rank == 0){
+  //   std::cout << " f.v original = " << t1 << ", m0 = " 
+  //   << m0 << ", scaling_factor = " << s << std::endl <<
+  //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
+  //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
+  // } 
   par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
     force_(m,0,k,j,i) *= s;
@@ -896,34 +911,34 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
 
   par_for("push",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    Real v1 = force_(m,0,k,j,i);
-    Real v2 = force_(m,1,k,j,i);
-    Real v3 = force_(m,2,k,j,i);
+    Real a1 = force_(m,0,k,j,i);
+    Real a2 = force_(m,1,k,j,i);
+    Real a3 = force_(m,2,k,j,i);
 
-    Real den = u0(m,IDN,k,j,i);
+    Real den = w0(m,IDN,k,j,i);
+    auto &ux = w0(m,IVX,k,j,i);
+    auto &uy = w0(m,IVY,k,j,i);
+    auto &uz = w0(m,IVZ,k,j,i);
+
+    Real Fv = (a1*ux + a2*uy + a3*uz);
     if (flag_relativistic) {
       // Compute Lorentz factor
-      auto &ux = w0(m,IVX,k,j,i);
-      auto &uy = w0(m,IVY,k,j,i);
-      auto &uz = w0(m,IVZ,k,j,i);
-
       Real ut = 1. + ux*ux + uy*uy + uz*uz;
       ut = sqrt(ut);
       den /= ut;
-
-      Real Fv = (v1*ux + v2*uy + v3*uz)/ut;
-
-      u0(m,IEN,k,j,i) += Fv*den*dt;
+      Fv = (a1*ux + a2*uy + a3*uz)/ut;
     }
-    u0(m,IM1,k,j,i) += den*v1*dt;
-    u0(m,IM2,k,j,i) += den*v2*dt;
-    u0(m,IM3,k,j,i) += den*v3*dt;
+    u0(m,IM1,k,j,i) += den*a1*bdt;
+    u0(m,IM2,k,j,i) += den*a2*bdt;
+    u0(m,IM3,k,j,i) += den*a3*bdt;
+    u0(m,IEN,k,j,i) += Fv*den*bdt;
 
     if (flag_twofl) {
       den = u0_(m,IDN,k,j,i);
-      u0_(m,IM1,k,j,i) += den*v1*dt;
-      u0_(m,IM2,k,j,i) += den*v2*dt;
-      u0_(m,IM3,k,j,i) += den*v3*dt;
+      u0_(m,IM1,k,j,i) += den*a1*bdt;
+      u0_(m,IM2,k,j,i) += den*a2*bdt;
+      u0_(m,IM3,k,j,i) += den*a3*bdt;
+      u0_(m,IEN,k,j,i) += Fv*den*bdt;
     }
   });
 

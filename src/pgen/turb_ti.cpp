@@ -64,6 +64,7 @@ struct pgen_turb {
   Real tot_vol;         // store total volume here
   Real tot_mass;        // store total mass here
   Real tot_coolrate;    // store total cooling rate
+  Real tot_turbheatrate;// store total turbulent heatinging rate
   Real dens_ceiling;    // switch off cooling for when density exceeds this value
   Real rho0;            // value of density at z=0, t=0
   Real pres0;           // value of pressure at z=0, t=0
@@ -161,7 +162,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     pti_turb.heat_cycle = pin->GetOrAddInteger("problem","equ_heat_cycle", 10); // number of cycles in which we update the equilibrium heating rate
     pti_turb.equ_thot_only = pin->GetOrAddBoolean("problem","equ_thot_only", false); // Equilibrium heating will only balance cooling of hot gas
     pti_turb.heat_weight = pin->GetOrAddInteger("problem","heat_weight",1); // 1 for density-weighted heating, 0 for volume heating
-    pti_turb.const_ratio_equ_heating = pin->GetOrAddBoolean("problem","const_ratio_equ_heating", true); // equilibrium heating is set to cooling*(1-hc_ratio) after each update
+    pti_turb.const_ratio_equ_heating = pin->GetOrAddBoolean("problem","const_ratio_equ_heating", false); // equilibrium heating is set to cooling*(1-hc_ratio) after each update
     pti_turb.const_ratio_equ_heating_L0 = pin->GetOrAddBoolean("problem","const_ratio_equ_heating_L0", false); // equilibrium heating is set to cooling-heating_sn after each update
     pti_turb.use_equ_heat_ceiling = pin->GetOrAddBoolean("problem","use_equ_heat_ceiling", false); // Ceiling on maximum heating rate due to equilibrium heating 
     if (pti_turb.use_equ_heat_ceiling) equ_ceiling_factor = pin->GetOrAddReal("problem","equ_ceiling_factor",10.0); // Ratio between maximum equlibrium heating rate and initial cooling rate
@@ -180,11 +181,64 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     int &nhydro = pmbp->phydro->nhydro;
     int &nscalars = pmbp->phydro->nscalars;
 
+    Real totcoolrate = 0.0;
+    Real totvol = 0.0;
+    Real totmass = 0.0;
+    if (global_variable::my_rank == 0) std::cout << "Now calculating total initial cooling rate" << std::endl;
+
+    bool thot_only = pti_turb.equ_thot_only;
+    Real tfloor = eos.tfloor;
+    Real T_hot = pti_turb.T_hot;
+    Real temp_unit = pmbp->punit->temperature_cgs();
+    Real n_unit = pmbp->punit->density_cgs()/pmbp->punit->mu()
+                  /pmbp->punit->atomic_mass_unit_cgs;
+    Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
+                        /n_unit/n_unit;
+    Real heating_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()/n_unit;
+    Real heating_rate = pti_turb.hrate_euv;
+    seed_perturb += global_variable::my_rank;
+    auto &size = pmbp->pmb->mb_size;
+    // Now calculate total cooling rate using a global sum
+    Kokkos::parallel_reduce("PgenTotCoolRate", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &totcoolrate_, Real &totvol_, Real &totmass_) {
+      // compute n,k,j,i indices of thread
+      int m = (idx)/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is;
+      k += ks;
+      j += js;
+      Real rho = rho_0;
+      if(sigma_perturb > FLT_MIN){
+        int64_t seed_perturb_loc = seed_perturb*nmb1-m;
+        rho *= (1.0 +  sigma_perturb * RanGaussian((int64_t*)(&seed_perturb_loc)));
+      } 
+      Real lambda_cooling = ISMCoolFn(temp_cgs, T_floor_cool_cgs)/cooling_unit;
+      Real gamma_heating = heating_rate/heating_unit;
+      Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      totvol_ += dvol;
+      totmass_ += rho*dvol;
+      totcoolrate_ += dvol * rho * (rho * lambda_cooling - gamma_heating);
+    }, Kokkos::Sum<Real>(totcoolrate),
+       Kokkos::Sum<Real>(totvol), 
+       Kokkos::Sum<Real>(totmass));
+
+#if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &totcoolrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &totvol, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &totmass,1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+#endif 
+    pti_turb.tot_coolrate = totcoolrate;
+    pti_turb.max_equ_heat_rate = equ_ceiling_factor * totcoolrate / totvol;
+
     // Print info
     if (global_variable::my_rank == 0) {
       std::cout << "============== Check Initialization ===============" << std::endl;
       std::cout << "  rho_0  (code) = " << rho_0  << std::endl;
       std::cout << "  pres_0 (code) = " << pres_0 << std::endl;
+      std::cout << "  total mass (code) = " << totmass << std::endl;
+      std::cout << "  total volume (code) = " << totvol << std::endl;
+      std::cout << "  total cooling rate (code) = " << totcoolrate << std::endl;
       std::cout << "  mu = " << pmbp->punit->mu() << std::endl;
       std::cout << "  temperature (c.g.s) = " << temp_cgs << std::endl;
       std::cout << "  temperature (code) = " << temp_0 << std::endl;
@@ -344,12 +398,11 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   if (pti_turb.cool_subc) {
     AddISMCooling(pm,bdt,u0,w0,eos_data);
   }
+  if (pti_turb.ndiag>0 && pm->ncycle % pti_turb.ndiag == 0) {
+    Diagnostic(pm,bdt,u0,w0,eos_data);
+  }
   if (pti_turb.use_equ_heating){
     AddEquHeating(pm,bdt,u0,w0,eos_data);
-  }
-  if (pti_turb.ndiag>0 && pm->ncycle % pti_turb.ndiag == 0) {
-    // std::cout << "Now adding user diagnostics" << std::endl;
-    Diagnostic(pm,bdt,u0,w0,eos_data);
   }
   if (pti_turb.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
   return;
@@ -401,6 +454,8 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real tot_eint = 0.;
   Real totcoolrate = 0.0;
   Real totturbheatrate = 0.0;
+  Real tot_vsq = 0.0;
+  Real tot_vol = 0.0;
 
   auto force_ = pmbp->pturb->force;
 
@@ -408,7 +463,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Kokkos::parallel_reduce("diagnostic", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, Real &min_dt, Real &min_d, Real &min_v, Real &min_t,
   Real &min_e, Real &max_d, Real &max_v, Real &max_t, Real &max_e, Real &tot_m,
-  Real &tot_e, Real &totcoolrate_, Real &totturbheatrate_) {
+  Real &tot_e, Real &totcoolrate_, Real &totturbheatrate_, Real &totvol_, Real &totvsq_) {
     // compute m,k,j,i indices of thread and call function
     int m = (idx)/nkji;
     int k = (idx - m*nkji)/nji;
@@ -453,8 +508,10 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real a2 = force_(m,1,k,j,i);
     Real a3 = force_(m,2,k,j,i);
 
-    Real turb_heating = dens*(a1*w0(m,IVX,k,j,i) + a2*w0(m,IVY,k,j,i) + a3*w0(m,IVZ,k,j,i));
+    Real turb_heating = vol*dens*(a1*w0(m,IVX,k,j,i) + a2*w0(m,IVY,k,j,i) + a3*w0(m,IVZ,k,j,i));
     totturbheatrate_ += turb_heating;
+    totvol_ += vol;
+    totvsq_ += vol*SQR(vtot);
   }, Kokkos::Min<Real>(dtnew),
      Kokkos::Min<Real>(min_dens),
      Kokkos::Min<Real>(min_vtot),
@@ -467,7 +524,9 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
      Kokkos::Sum<Real>(tot_mass), 
      Kokkos::Sum<Real>(tot_eint),
      Kokkos::Sum<Real>(totcoolrate),
-     Kokkos::Sum<Real>(totturbheatrate));
+     Kokkos::Sum<Real>(totturbheatrate),
+     Kokkos::Sum<Real>(tot_vol),
+     Kokkos::Sum<Real>(tot_vsq));
   Real dt_hyd  = pmbp->phydro->dtnew;
   Real dt_cond = pmbp->phydro->pcond->dtnew;
   Real dt_src  = pmbp->phydro->psrc->dtnew;
@@ -475,15 +534,19 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 #if MPI_PARALLEL_ENABLED
   Real m_min[9] = {dtnew,min_dens,min_vtot,min_temp,min_eint,dt_hyd,dt_cond,dt_src,dt_user};
   Real m_max[4] = {max_dens,max_vtot,max_temp,max_eint};
-  Real gm_min[8];
+  Real gm_min[9];
   Real gm_max[4];
+  Real loc_sum[6] = {tot_mass,tot_eint,totcoolrate,totturbheatrate,tot_vol,tot_vsq};
+  Real glob_sum[6];
+  for(int index=0; index<6; index++) glob_sum[index]=0.0;
   //MPI_Allreduce(MPI_IN_PLACE, &dtnew, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_min, gm_min, 9, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_max, gm_max, 4, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &tot_mass, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &tot_eint, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &totcoolrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &totturbheatrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  // MPI_Allreduce(MPI_IN_PLACE, &tot_mass, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  // MPI_Allreduce(MPI_IN_PLACE, &tot_eint, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  // MPI_Allreduce(MPI_IN_PLACE, &totcoolrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  // MPI_Allreduce(MPI_IN_PLACE, &totturbheatrate, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(loc_sum, glob_sum, 6, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   dtnew = gm_min[0];
   min_dens = gm_min[1];
   min_vtot = gm_min[2];
@@ -497,21 +560,30 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   max_vtot = gm_max[1];
   max_temp = gm_max[2];
   max_eint = gm_max[3];
+
+  tot_mass = glob_sum[0];
+  tot_eint = glob_sum[1];
+  totcoolrate = glob_sum[2];
+  totturbheatrate = glob_sum[3];
+  tot_vol = glob_sum[4];
+  tot_vsq = glob_sum[5];
 #endif
   pti_turb.tot_mass = tot_mass;
   pti_turb.tot_coolrate = totcoolrate;
+  pti_turb.tot_turbheatrate = totturbheatrate;
+  Real vrms = sqrt(tot_vsq/tot_vol);
   if (global_variable::my_rank == 0 && beta > 0.99) {
     std::cout << std::setprecision(16)  
               << " min_d=" << min_dens*pmbp->punit->density_cgs()     << " max_d=" << max_dens*pmbp->punit->density_cgs()     << std::endl
-              << " min_v=" << min_vtot*pmbp->punit->velocity_cgs()    << " max_v=" << max_vtot*pmbp->punit->velocity_cgs()    << std::endl
               << " min_T=" << min_temp*pmbp->punit->temperature_cgs() << " max_T=" << max_temp*pmbp->punit->temperature_cgs() << std::endl
+              << " min_v_cgs=" << min_vtot*pmbp->punit->velocity_cgs()    << " max_v_cgs=" << max_vtot*pmbp->punit->velocity_cgs()    << std::endl
+              << " min_v=" << min_vtot    << " max_v=" << max_vtot    << std::endl
               << " min_e=" << min_eint << " max_e=" << max_eint << std::endl
               << " tot_m=" << tot_mass << " tot_e=" << tot_eint << std::endl
               << " dt_temp=" << dtnew   << " dt_hyd=" << dt_hyd << std::endl
               << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
-              << " dt_user=" << dt_user 
-              << " totcoolrate=" << totcoolrate << std::endl
-              << " totturbheatrate=" << totturbheatrate << std::endl;
+              << " dt_user=" << dt_user << " totcoolrate=" << totcoolrate << std::endl
+              << " totturbheatrate=" << totturbheatrate << " v_rms=" << vrms << std::endl;
   }
   return;
 }
@@ -753,7 +825,9 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   // Real rmax_heat = pti_turb.rmax_heat;
   int weight = pti_turb.heat_weight;
   Real q_cool_tot = pti_turb.tot_coolrate; // to calculate total cooling rate
-  Real q_cool_per_wt = (weight == 0)? pti_turb.tot_coolrate/pti_turb.tot_vol : pti_turb.tot_coolrate/pti_turb.tot_mass; // total cooling normalised by the weight
+  Real q_turb_tot = fmax(0.0,pti_turb.tot_turbheatrate); // total turbulent heating rate
+  Real q_compensate_per_wt = (weight == 0)? (q_cool_tot-q_turb_tot)/pti_turb.tot_vol : (q_cool_tot-q_turb_tot)/pti_turb.tot_mass; // total cooling normalised by the weight
+  q_compensate_per_wt = fmax(q_compensate_per_wt, 0.0);
   Real q_equ_tot = 0.0; // to calculate total equilibrium heating rate
 
   // For calculating the cooling rate at t=0
@@ -775,16 +849,16 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
     Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
     // Estimate average heat injected by supernovae in the slab
-    Real q_cooling_per_wt = q_cool_per_wt;
-    Real q_heating = (weight == 0)? q_cooling_per_wt : q_cooling_per_wt*w0(m,IDN,k,j,i);
+    Real q_comp_per_wt = q_compensate_per_wt;
+    Real q_heating = (weight == 0)? q_comp_per_wt : q_comp_per_wt*w0(m,IDN,k,j,i);
     // Make sure this heating rate is less than the maximum heating rate/volume
     // We use equilibrium to cooling to offset any additional cooling, which are not balanced by supernovae. 
     if(const_ratio_equ_heating) q_heating = fmax(fmin( (1.0-hc_ratio) * q_heating, q_max), 0.0);
     else if(const_ratio_equ_heating_L0){
       Real q_cooling0 = rho_0*rho_0*ISMCoolFn(temp_cgs_0, T_floor_cool_cgs)/cooling_unit;
       Real q_cooling0_per_wt = q_cooling0;
-      q_cooling_per_wt = q_cooling_per_wt-hc_ratio*q_cooling0_per_wt;
-      q_heating = (weight == 0)? q_cooling_per_wt : q_cooling_per_wt*w0(m,IDN,k,j,i);
+      q_comp_per_wt = q_comp_per_wt-hc_ratio*q_cooling0_per_wt;
+      q_heating = (weight == 0)? q_comp_per_wt : q_comp_per_wt*w0(m,IDN,k,j,i);
       q_heating = fmax(fmin(q_heating, q_max), 0.0);
     } 
     // else q_heating = fmax(fmin(q_heating, q_max) - q_heating_sn/bdt, 0.0); 

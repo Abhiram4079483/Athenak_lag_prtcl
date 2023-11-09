@@ -23,7 +23,7 @@ class TurbulenceDriver {
   TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin);
   ~TurbulenceDriver();
 
-  DvceArray5D<Real> force, force_tmp;  // arrays used for turb forcing
+  DvceArray5D<Real> force, force_tmp1, force_tmp2;  // arrays used for turb forcing
   RNG_State rstate;                    // random state
 
   DualArray1D<Real> xccc, xccs, xcsc, xcss, xscc, xscs, xssc, xsss;
@@ -45,8 +45,8 @@ class TurbulenceDriver {
   // functions
   void IncludeInitializeModesTask(TaskList &tl, TaskID start);
   void IncludeAddForcingTask(TaskList &tl, TaskID start);
-  TaskStatus InitializeModes(Driver *pdrive, int stage);
-  TaskStatus AddForcing(Driver *pdrive, int stage);
+  TaskStatus InitializeModes(Driver *pdriver, int stage);
+  TaskStatus AddForcing(Driver *pdriver, int stage);
   void Initialize();
 
  private:
