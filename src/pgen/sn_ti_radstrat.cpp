@@ -725,8 +725,6 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
     //std::cout << "AddISMCooling" << std::endl;
     AddISMCooling(pm,bdt,u0,w0,eos_data);
   }
-  if (psn_ti.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
-
   if (psn_ti.use_sn_heating) AddSNHeating(pm,bdt,u0,w0,eos_data);
   // std::cout << "User srcs added" << std::endl;
   if (psn_ti.use_stellar_mass_loss) AddStellarMdot(pm,bdt,u0,w0,eos_data);
@@ -734,6 +732,8 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   if (psn_ti.use_equ_heating) AddEquHeating(pm,bdt,u0,w0,eos_data);
 
   if (psn_ti.use_mdot_heating) AddMdotHeating(pm,bdt,u0,w0,eos_data);
+
+  if (psn_ti.use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
 
   if (psn_ti.ndiag>0 && pm->ncycle % psn_ti.ndiag == 0) {
     // std::cout << "Now adding user diagnostics" << std::endl;
