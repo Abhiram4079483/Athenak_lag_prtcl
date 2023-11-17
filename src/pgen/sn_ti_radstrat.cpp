@@ -143,6 +143,7 @@ struct pgen_sn_ti {
   Real sig_v_stellar; // Dispersion velocity of evolved stars
   Real mdot_stellar; // Mass addition rate due to loss from evolved stars
   Real edot_stellar; // Energy addition rate due to loss from evolved stars
+  Real rho0_stellar; // rho_*(r)=rho_*0/((r/R_*)(1+r/R_*)^2)
   DualArray1D<Real> logrho_dot_slab; // Array to density in radial shells
 
   // Real H;               // scale height of density, pressure at t=0
@@ -183,13 +184,20 @@ void AddMdotHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void UserHistOutput(HistoryData *pdata, Mesh *pm);
 
 //----------------------------------------------------------------------------------------
-//! \f computes gravitational acceleration
 
+//! \f computes NFW density at radius r for given rhos, rs
+KOKKOS_INLINE_FUNCTION
+static Real NFWDens(const Real r, const Real rhos, const Real rs) {
+  return rhos/((r/rs)*(1+SQR(r/rs)));
+}
+
+//! \f computes NFW mass within radius r for given ms, rs
 KOKKOS_INLINE_FUNCTION
 static Real NFWMass(const Real r, const Real ms, const Real rs) {
   return ms*(log(1.0+(r/(rs)))-(r)/((rs+r)));
 }
 
+//! \f computes gravitational acceleration
 KOKKOS_INLINE_FUNCTION
 static Real Acceleration(const Real r, const Real m, const Real mc, const Real rc,
                          const Real ms, const Real rs, const Real g) {
@@ -276,8 +284,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti.xi_entry = pin->GetReal("problem","xi_entry");
   Real rb_in_kpc = pin->GetOrAddReal("problem","rb_in",0.0);
   Real rb_out_kpc = pin->GetOrAddReal("problem","rb_out",100.0);
-  psn_ti.rb_in  = rb_in_kpc *pmbp->punit->kpc();
-  psn_ti.rb_out = rb_out_kpc*pmbp->punit->kpc();
+  Real rb_in = rb_in_kpc *pmbp->punit->kpc();
+  Real rb_out = rb_out_kpc*pmbp->punit->kpc();
+  psn_ti.rb_in  = rb_in;
+  psn_ti.rb_out = rb_out;
+  psn_ti.rho0_stellar = psn_ti.m_star/(4.0*M_PI*pow(rb_out,3.0));
+  
 
   psn_ti.T_cold = pin->GetOrAddReal("problem","temp_cold",2e4)/pmbp->punit->temperature_cgs();
   psn_ti.T_hot = pin->GetOrAddReal("problem","temp_hot",1e6)/pmbp->punit->temperature_cgs();
@@ -551,7 +563,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
     // Calculate expected heating rate due to supernovae
     // If we only consider stellar mass enclosed within rb_out
-    Real mstar_enclosed = NFWMass(psn_ti.rb_out, mstar, rstar);
+    Real mstar_enclosed = NFWMass(rb_out, mstar, rstar);
     Real mdot_stellar_enclosed = psn_ti.mdot_stellar_norm*mstar_enclosed;
     Real heat_rate_sn_enclosed = psn_ti.e_sn*mstar_enclosed*psn_ti.sn1a_per_m_star;
     Real heat_rate_mdot_enclosed = mdot_stellar_enclosed*SQR(psn_ti.sig_v_stellar);
@@ -2038,6 +2050,7 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real r_min = fmax(rbin, rin);
   Real mstar = psn_ti.m_star;
   Real rstar = psn_ti.r_star;
+  Real rho0_stellar = psn_ti.rho0_stellar;
 
   Real mbh = psn_ti.m_bh;
   Real mdm = psn_ti.m_dm;
@@ -2055,28 +2068,6 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real rmax_heat = psn_ti.rmax_heat;
 
   auto &logrho_dot_slab = psn_ti.logrho_dot_slab;
-  // DualArray1D<Real> logrho_dot_slab; // Array to store mass loss rate from stars
-  // Kokkos::realloc(logrho_dot_slab, bins_heat);
-
-  // // First we loop over slabs along the radial direction
-  
-  // Real ratio_slab = pow((rbout/r_min), 1./(bins_heat+1.));
-  // for(int i_slab = 0; i_slab < bins_heat; i_slab ++){
-
-  //   // Real rad_slab = r_min * pow(ratio_slab, i_slab+0.5);
-  //   Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
-  //   Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
-
-  //   Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
-  //   Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
-  //   Real mstar_enclosed = mstar_upp - mstar_low;
-
-  //   Real mdot_stellar_slab = psn_ti.mdot_stellar_norm*mstar_enclosed;
-  //   Real vol_slab = (4./3.)*M_PI*(pow(rad_slab_upp,3)-pow(rad_slab_low,3));
-  //   logrho_dot_slab.h_view(i_slab) = log10(mdot_stellar_slab/vol_slab);
-  // }
-  // logrho_dot_slab.template modify<HostMemSpace>();
-  // logrho_dot_slab.template sync<DevMemSpace>();
 
   Real m_stellar_tot = 0.0;
   Real e_stellar_tot = 0.0;
@@ -2110,12 +2101,12 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
     if (rmin_heat <= rad && rad <= rmax_heat) {
-      Real rho_dot = GetRadialVar(logrho_dot_slab,rad,logr0,logh,bins_heat);
+      // Real rho_dot = GetRadialVar(logrho_dot_slab,rad,logr0,logh,bins_heat);
+      Real rho_stellar = NFWDens(rad,rho0_stellar,rstar);
+      Real rho_dot = mdot_stellar_norm*rho_stellar;
       Real mtot_enclosed = mbh + NFWMass(rad,mstar,rstar) + NFWMass(rad,mdm,rdm);
       Real v_circ_sq = grav*mtot_enclosed/rad;
       Real edens_dot = rho_dot*SQR(sig_v_stellar);
-      // Real edens_dot = rho_dot*(SQR(sig_v_stellar)-v_circ_sq);
-      // Real edens_dot = rho_dot*(-v_circ_sq)/4.0;
       // soft function
       Real w_dens = w0(m,IDN,k,j,i);
       Real w_temp = 1.0;
