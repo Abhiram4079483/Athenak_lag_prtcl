@@ -80,6 +80,7 @@ struct pgen_sn_ti {
   Real T0_entry;        // Parameters for entropy core
   Real rb_in;           // Inner boundary radius
   Real rb_out;          // Outer boundary radius
+  std::string user_bc_flag; // Boundary condition
   DualArray1D<Real> dens_arr;
 
   int  ndiag;           // Print diagnostics every ndiag cycles
@@ -270,6 +271,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti->m_bh = m_bh_sol*pmbp->punit->msun();
   Real r_in_kpc = pin->GetReal("problem","r_in");
   psn_ti->r_in = r_in_kpc*pmbp->punit->kpc();
+  psn_ti->user_bc_flag = pin->GetOrAddString("problem","bc_flag","outflow");
 
   Real m_star_sol = pin->GetReal("problem","m_star");
   psn_ti->m_star =m_star_sol*pmbp->punit->msun();
@@ -333,7 +335,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   else{
     psn_ti->dens_ceiling = FLT_MAX;
   }
-  psn_ti->r_width_cool = pin->GetOrAddReal("problem","n0_ceiling_cool", FLT_MAX); // To decrease cooling beyond a certain radius
+  psn_ti->r_width_cool = pin->GetOrAddReal("problem","r_width_cool", FLT_MAX); // To decrease cooling beyond a certain radius
 
   psn_ti->ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
   // psn_ti->hc_ratio = pin->GetOrAddReal("problem","hc_ratio", 1.02);
@@ -436,6 +438,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       std::cout << "  user_srcs = " << user_srcs << std::endl;
       std::cout << "  r_in = " << psn_ti->r_in << std::endl;
       std::cout << "  rb_in = " << psn_ti->rb_in << std::endl;
+      std::cout << "  user_bc = " << psn_ti->user_bc_flag << std::endl;
       std::cout << "  m_bh (code) = " << psn_ti->m_bh << std::endl;
       std::cout << "  m_star (code) = " << psn_ti->m_star << std::endl;
       std::cout << "  m_dm (code) = " << psn_ti->m_dm << std::endl;
@@ -805,30 +808,47 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
 //----------------------------------------------------------------------------------------
 //! \fn RadialBoundary
 //! \brief Sets boundary condition on surfaces of computational domain and radial regions
-// Quantities are held fixed to sink cell for r<r_in
-// Quantities at boundaryies are held fixed to initial condition values
-// for r<rb_in and r>rb_out
-
+// 3 options - initial, fixed and outflow
 void RadialBoundary(Mesh *pm) {
-  auto &indcs = pm->mb_indcs;
   MeshBlockPack *pmbp = pm->pmb_pack;
+  auto &indcs = pm->mb_indcs;
   auto &size = pmbp->pmb->mb_size;
-  auto &eos = (pmbp->pmhd != nullptr) ?
-              pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   int &ng = indcs.ng;
-  int n1 = indcs.nx1 + 2*ng;
-  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
-  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
-  int &is = indcs.is;  int &ie  = indcs.ie;
-  int &js = indcs.js;  int &je  = indcs.je;
-  int &ks = indcs.ks;  int &ke  = indcs.ke;
+  int &is = indcs.is; int &ie = indcs.ie, nx1 = indcs.nx1;
+  int &js = indcs.js; int &je = indcs.je, nx2 = indcs.nx2;
+  int &ks = indcs.ks; int &ke = indcs.ke, nx3 = indcs.nx3;
+  int n1 = nx1 + 2*ng;
+  int n2 = (nx2 > 1)? (nx2 + 2*ng) : 1;
+  int n3 = (nx3 > 1)? (nx3 + 2*ng) : 1;
 
   int nmb = pmbp->nmb_thispack;
-  auto u0_ = (pmbp->pmhd != nullptr) ?
-             pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto u0_ = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto u1_ = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u1 : pmbp->phydro->u1;
+  auto w0_ = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  bool is_mhd = false;
+  DvceArray5D<Real> bcc;
+  if (pmbp->pmhd != nullptr) {
+    is_mhd = true;
+    // TODO(@mhguo) using bcc is not good here because b0 is already updated
+    bcc = pmbp->pmhd->bcc0;
+  }
   auto &mb_bcs = pmbp->pmb->mb_bcs;
+  int nvar = u0_.extent_int(1);
 
   auto &d_arr = psn_ti->dens_arr;
+
+  std::string bc_flag = psn_ti->user_bc_flag;
+  int bc_num = 0;
+  if (bc_flag == "initial") {
+    bc_num = 1;
+  } else if (bc_flag == "fixed") {
+    bc_num = 2;
+  } else {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "Unknown boundary condition flag: " << bc_flag
+              << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
 
   Real &gamma=psn_ti->gamma;
   Real gm1=(psn_ti->gamma-1.0);
@@ -842,215 +862,96 @@ void RadialBoundary(Mesh *pm) {
   Real &sinkt = psn_ti->sink_t;
   Real sinke = sinkd*sinkt/(gamma-1.0);
 
-  // Floor values
-  Real dfloor = eos.dfloor;
-  Real tfloor = eos.tfloor;
-  Real efloor = eos.pfloor/gm1;
-  //Real tfloor = psn_ti->tfloor;
+  if (bc_num == 1) {
+    par_for("initial_radial", DevExeSpace(),0,nmb-1,ks-ng,ke+ng,js-ng,je+ng,is-ng,ie+ng,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      Real &x1min = size.d_view(m).x1min;
+      Real &x1max = size.d_view(m).x1max;
+      Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
 
-  //bool tmp = mb_bcs.h_view(0,BoundaryFace::inner_x1)==BoundaryFlag::user;
-  //std::cout << tmp << std::endl;
+      Real &x2min = size.d_view(m).x2min;
+      Real &x2max = size.d_view(m).x2max;
+      Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
 
-  par_for("fixed_radial", DevExeSpace(),0,nmb-1,ks-ng,ke+ng,js-ng,je+ng,is-ng,ie+ng,
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    int nx1 = indcs.nx1;
-    Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+      Real &x3min = size.d_view(m).x3min;
+      Real &x3max = size.d_view(m).x3max;
+      Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    int nx2 = indcs.nx2;
-    Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
-
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
-    int nx3 = indcs.nx3;
-    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-    Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-
-    if (rad < rin) {
-      u0_(m,IDN,k,j,i) = sinkd;
-      u0_(m,IEN,k,j,i) = sinke;
-      u0_(m,IM1,k,j,i) = 0.0;
-      u0_(m,IM2,k,j,i) = 0.0;
-      u0_(m,IM3,k,j,i) = 0.0;
-    }
-
-    if (rad < rbin) {
-      // inside rbin set density to rho, but temperature to floor value
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-
-      u0_(m,IDN,k,j,i) = rho;
-      u0_(m,IM1,k,j,i) = 0.0;
-      u0_(m,IM2,k,j,i) = 0.0;
-      u0_(m,IM3,k,j,i) = 0.0;
-      if (eos.is_ideal) {
-        u0_(m,IEN,k,j,i) = pgas/gm1;
-        // u0_(m,IEN,k,j,i) = rho*tfloor/gm1;
-      }
-    }
-
-    if (rad > rbout) {
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-
-      u0_(m,IDN,k,j,i) = rho;
-      u0_(m,IM1,k,j,i) = 0.0;
-      u0_(m,IM2,k,j,i) = 0.0;
-      u0_(m,IM3,k,j,i) = 0.0;
-      if (eos.is_ideal) {
-        u0_(m,IEN,k,j,i) = pgas/gm1;
-      }
-    }
-  });
-
-  par_for("fixed_x1", DevExeSpace(),0,(nmb-1),0,(n3-1),0,(n2-1),0,(ng-1),
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    // inner x1 boundary
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
-
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
-    Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
-
-    if (mb_bcs.d_view(m,BoundaryFace::inner_x1)==BoundaryFlag::user) {
       Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
+
       Real x = rad/radentry;
       Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-      u0_(m,IDN,k,j,i) = rho;
-      if (eos.is_ideal) {
-          u0_(m,IEN,k,j,i) = pgas/gm1;
+      Real eint = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma)/gm1;
+
+      // apply initial conditions to boundary cells
+      if (rad < rbin || rad > rbout) {
+        HydCons1D u;
+        HydPrim1D w;
+        w.d  = rho;
+        w.vx = 0.0;
+        w.vy = 0.0;
+        w.vz = 0.0;
+        w.e  = eint;
+
+        // call p2c function
+        SingleP2C_IdealHyd(w, u);
+        // store conserved quantities in 3D array
+        u0_(m,IDN,k,j,i) = u.d;
+        u0_(m,IM1,k,j,i) = u.mx;
+        u0_(m,IM2,k,j,i) = u.my;
+        u0_(m,IM3,k,j,i) = u.mz;
+        u0_(m,IEN,k,j,i) = u.e;
       }
-      u0_(m,IM1,k,j,i) = 0.0;
-      u0_(m,IM2,k,j,i) = 0.0;
-      u0_(m,IM3,k,j,i) = 0.0;
-    }
 
-    // outer x1 boundary
-    x1v = CellCenterX((ie+i+1)-is, indcs.nx1, x1min, x1max);
+      if (rad < rin) {
+        u0_(m,IDN,k,j,i) = sinkd;
+        u0_(m,IEN,k,j,i) = sinke;
+        u0_(m,IM1,k,j,i) = 0.0;
+        u0_(m,IM2,k,j,i) = 0.0;
+        u0_(m,IM3,k,j,i) = 0.0;
+      }
+    });
+  }
 
-    if (mb_bcs.d_view(m,BoundaryFace::outer_x1)==BoundaryFlag::user) {
+  if (bc_num == 2) {
+    par_for("fixed_radial", DevExeSpace(),0,nmb-1,ks-ng,ke+ng,js-ng,je+ng,is-ng,ie+ng,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      Real &x1min = size.d_view(m).x1min;
+      Real &x1max = size.d_view(m).x1max;
+      Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+
+      Real &x2min = size.d_view(m).x2min;
+      Real &x2max = size.d_view(m).x2max;
+      Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+
+      Real &x3min = size.d_view(m).x3min;
+      Real &x3max = size.d_view(m).x3max;
+      Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
       Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-      u0_(m,IDN,k,j,(ie+i+1)) = rho;
-      if (eos.is_ideal) {
-          u0_(m,IEN,k,j,(ie+i+1)) = pgas/gm1;
+
+      // apply initial conditions to boundary cells
+      if (rad < rbin || rad > rbout) {
+        // store conserved quantities in 3D array
+        u0_(m,IDN,k,j,i) = u1_(m,IDN,k,j,i);
+        u0_(m,IM1,k,j,i) = u1_(m,IM1,k,j,i);
+        u0_(m,IM2,k,j,i) = u1_(m,IM2,k,j,i);
+        u0_(m,IM3,k,j,i) = u1_(m,IM3,k,j,i);
+        u0_(m,IEN,k,j,i) = u1_(m,IEN,k,j,i);
       }
-      u0_(m,IM1,k,j,(ie+i+1)) = 0.0;
-      u0_(m,IM2,k,j,(ie+i+1)) = 0.0;
-      u0_(m,IM3,k,j,(ie+i+1)) = 0.0;
-    }
-  });
 
-  par_for("fixed_x2", DevExeSpace(),0,(nmb-1),0,(n3-1),0,(ng-1),0,(n1-1),
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    // inner x2 boundary
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
-
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
-    Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
-
-    if (mb_bcs.d_view(m,BoundaryFace::inner_x2)==BoundaryFlag::user) {
-      Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-      u0_(m,IDN,k,j,i) = rho;
-      if (eos.is_ideal) {
-          u0_(m,IEN,k,j,i) = pgas/gm1;
+      if (rad < rin) {
+        u0_(m,IDN,k,j,i) = sinkd;
+        u0_(m,IEN,k,j,i) = sinke;
+        u0_(m,IM1,k,j,i) = 0.0;
+        u0_(m,IM2,k,j,i) = 0.0;
+        u0_(m,IM3,k,j,i) = 0.0;
       }
-      u0_(m,IM1,k,j,i) = 0.0;
-      u0_(m,IM2,k,j,i) = 0.0;
-      u0_(m,IM3,k,j,i) = 0.0;
-    }
-
-    // outer x2 boundary
-    x2v = CellCenterX((je+j+1)-js, indcs.nx2, x2min, x2max);
-
-    if (mb_bcs.d_view(m,BoundaryFace::outer_x2)==BoundaryFlag::user) {
-      Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-      u0_(m,IDN,k,(je+j+1),i) = rho;
-      if (eos.is_ideal) {
-          u0_(m,IEN,k,(je+j+1),i) = pgas/gm1;
-      }
-      u0_(m,IM1,k,(je+j+1),i) = 0.0;
-      u0_(m,IM2,k,(je+j+1),i) = 0.0;
-      u0_(m,IM3,k,(je+j+1),i) = 0.0;
-    }
-  });
-
-  par_for("fixed_ix3", DevExeSpace(),0,(nmb-1),0,(ng-1),0,(n2-1),0,(n1-1),
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    // inner x3 boundary
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
-
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
-    Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
-
-    if (mb_bcs.d_view(m,BoundaryFace::inner_x3)==BoundaryFlag::user) {
-      Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-      u0_(m,IDN,k,j,i) = rho;
-      if (eos.is_ideal) {
-          u0_(m,IEN,k,j,i) = pgas/gm1;
-      }
-      u0_(m,IM1,k,j,i) = 0.0;
-      u0_(m,IM2,k,j,i) = 0.0;
-      u0_(m,IM3,k,j,i) = 0.0;
-    }
-
-    // outer x3 boundary
-    x3v = CellCenterX((ke+k+1)-ks, indcs.nx3, x3min, x3max);
-
-    if (mb_bcs.d_view(m,BoundaryFace::outer_x3)==BoundaryFlag::user) {
-      Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-      Real x = rad/radentry;
-      Real rho = DensFnDevice(x,d_arr);
-      Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
-      u0_(m,IDN,(ke+k+1),j,i) = rho;
-      if (eos.is_ideal) {
-          u0_(m,IEN,(ke+k+1),j,i) = pgas/gm1;
-      }
-      u0_(m,IM1,(ke+k+1),j,i) = 0.0;
-      u0_(m,IM2,(ke+k+1),j,i) = 0.0;
-      u0_(m,IM3,(ke+k+1),j,i) = 0.0;
-    }
-  });
+    });
+  }
 
   return;
+
 }
 
 
@@ -1071,6 +972,8 @@ void AddAccel(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real &mdm = psn_ti->m_dm;
   Real &rdm = psn_ti->r_dm;
   Real &rin = psn_ti->r_in;
+  Real &rbin = psn_ti->rb_in;
+  Real rbmin = fmax(rbin,rin);
   Real grav = pmbp->punit->grav_constant();
 
   bool use_hernquist = psn_ti->use_Hernquist_potential;
@@ -1101,9 +1004,9 @@ void AddAccel(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     else{
       accel = AccelerationNFW(rad,mbh,mstar,rstar,mdm,rdm,grav);
     }
-    if (rad < rin) {
+    if (rad < rbmin) {
       // Potential = -GM/(r^2+r_a^2*exp(-r^2/r_a^2))^0.5
-      Real r_a = 0.5*rin;
+      Real r_a = 0.5*rbmin;
       Real fac = exp(-rad*rad/r_a/r_a);
       accel *= rad*rad*rad*(1-fac)/pow(rad*rad+r_a*r_a*fac,1.5);
     }
