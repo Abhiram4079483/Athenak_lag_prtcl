@@ -162,7 +162,7 @@ struct pgen_sn_ti {
   // int64_t seed_sn;      // seed for obtaining injection point of supernova
   // int64_t seed_poisson; // seed for generating no of supernova using poisson distribution 
 };
-  pgen_sn_ti* psn_ti;
+  pgen_sn_ti* psn_ti = new pgen_sn_ti();
 
 void AddUserSrcs(Mesh *pm, const Real bdt);
 void RadialBoundary(Mesh *pm);
