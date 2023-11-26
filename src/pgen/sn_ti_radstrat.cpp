@@ -271,7 +271,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti->m_bh = m_bh_sol*pmbp->punit->msun();
   Real r_in_kpc = pin->GetReal("problem","r_in");
   psn_ti->r_in = r_in_kpc*pmbp->punit->kpc();
-  psn_ti->user_bc_flag = pin->GetOrAddString("problem","bc_flag","outflow");
+  psn_ti->user_bc_flag = pin->GetOrAddString("problem","bc_flag","fixed_outer");
 
   Real m_star_sol = pin->GetReal("problem","m_star");
   psn_ti->m_star =m_star_sol*pmbp->punit->msun();
@@ -841,9 +841,14 @@ void RadialBoundary(Mesh *pm) {
   int bc_num = 0;
   if (bc_flag == "initial") {
     bc_num = 1;
-  } else if (bc_flag == "fixed") {
+  } 
+  else if (bc_flag == "fixed_outer") {
     bc_num = 2;
-  } else {
+  } 
+  else if (bc_flag == "fixed_both") {
+    bc_num = 3;
+  } 
+  else {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
               << std::endl << "Unknown boundary condition flag: " << bc_flag
               << std::endl;
@@ -913,7 +918,7 @@ void RadialBoundary(Mesh *pm) {
     });
   }
 
-  if (bc_num == 2) {
+  if (bc_num == 2 || bc_num==3) {
     par_for("fixed_radial", DevExeSpace(),0,nmb-1,ks-ng,ke+ng,js-ng,je+ng,is-ng,ie+ng,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real &x1min = size.d_view(m).x1min;
@@ -931,7 +936,8 @@ void RadialBoundary(Mesh *pm) {
       Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
 
       // apply initial conditions to boundary cells
-      if (rad < rbin || rad > rbout) {
+      // Only outer boundary is set to constant
+      if (rad > rbout) {
         // store conserved quantities in 3D array
         u0_(m,IDN,k,j,i) = u1_(m,IDN,k,j,i);
         u0_(m,IM1,k,j,i) = u1_(m,IM1,k,j,i);
@@ -939,14 +945,23 @@ void RadialBoundary(Mesh *pm) {
         u0_(m,IM3,k,j,i) = u1_(m,IM3,k,j,i);
         u0_(m,IEN,k,j,i) = u1_(m,IEN,k,j,i);
       }
-
-      if (rad < rin) {
-        u0_(m,IDN,k,j,i) = sinkd;
-        u0_(m,IEN,k,j,i) = sinke;
-        u0_(m,IM1,k,j,i) = 0.0;
-        u0_(m,IM2,k,j,i) = 0.0;
-        u0_(m,IM3,k,j,i) = 0.0;
+      // Do inner values as well if bc_flag is 3
+      if (bc_num==3 && rad < rbin) {
+        u0_(m,IDN,k,j,i) = u1_(m,IDN,k,j,i);
+        u0_(m,IM1,k,j,i) = u1_(m,IM1,k,j,i);
+        u0_(m,IM2,k,j,i) = u1_(m,IM2,k,j,i);
+        u0_(m,IM3,k,j,i) = u1_(m,IM3,k,j,i);
+        u0_(m,IEN,k,j,i) = u1_(m,IEN,k,j,i);
       }
+
+
+      // if (rad < rin) {
+      //   u0_(m,IDN,k,j,i) = sinkd;
+      //   u0_(m,IEN,k,j,i) = sinke;
+      //   u0_(m,IM1,k,j,i) = 0.0;
+      //   u0_(m,IM2,k,j,i) = 0.0;
+      //   u0_(m,IM3,k,j,i) = 0.0;
+      // }
     });
   }
 
