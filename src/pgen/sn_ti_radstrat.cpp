@@ -867,7 +867,7 @@ void RadialBoundary(Mesh *pm) {
   Real &sinkt = psn_ti->sink_t;
   Real sinke = sinkd*sinkt/(gamma-1.0);
 
-  if (bc_num == 1) {
+  if (bc_num == 1 || bc_num == 2) {
     par_for("initial_radial", DevExeSpace(),0,nmb-1,ks-ng,ke+ng,js-ng,je+ng,is-ng,ie+ng,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real &x1min = size.d_view(m).x1min;
@@ -901,11 +901,13 @@ void RadialBoundary(Mesh *pm) {
         // call p2c function
         SingleP2C_IdealHyd(w, u);
         // store conserved quantities in 3D array
-        u0_(m,IDN,k,j,i) = u.d;
-        u0_(m,IM1,k,j,i) = u.mx;
-        u0_(m,IM2,k,j,i) = u.my;
-        u0_(m,IM3,k,j,i) = u.mz;
-        u0_(m,IEN,k,j,i) = u.e;
+        if ((bc_num == 1) || (bc_num == 2 && rad > rbout)){
+          u0_(m,IDN,k,j,i) = u.d;
+          u0_(m,IM1,k,j,i) = u.mx;
+          u0_(m,IM2,k,j,i) = u.my;
+          u0_(m,IM3,k,j,i) = u.mz;
+          u0_(m,IEN,k,j,i) = u.e;
+        }
       }
 
       if (rad < rin) {
@@ -918,7 +920,7 @@ void RadialBoundary(Mesh *pm) {
     });
   }
 
-  if (bc_num == 2 || bc_num==3) {
+  if (bc_num==3) {
     par_for("fixed_radial", DevExeSpace(),0,nmb-1,ks-ng,ke+ng,js-ng,je+ng,is-ng,ie+ng,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real &x1min = size.d_view(m).x1min;
@@ -937,7 +939,7 @@ void RadialBoundary(Mesh *pm) {
 
       // apply initial conditions to boundary cells
       // Only outer boundary is set to constant
-      if (rad > rbout) {
+      if (rad > rbout || rad < rbin) {
         // store conserved quantities in 3D array
         u0_(m,IDN,k,j,i) = u1_(m,IDN,k,j,i);
         u0_(m,IM1,k,j,i) = u1_(m,IM1,k,j,i);
@@ -945,23 +947,14 @@ void RadialBoundary(Mesh *pm) {
         u0_(m,IM3,k,j,i) = u1_(m,IM3,k,j,i);
         u0_(m,IEN,k,j,i) = u1_(m,IEN,k,j,i);
       }
-      // Do inner values as well if bc_flag is 3
-      if (bc_num==3 && rad < rbin) {
-        u0_(m,IDN,k,j,i) = u1_(m,IDN,k,j,i);
-        u0_(m,IM1,k,j,i) = u1_(m,IM1,k,j,i);
-        u0_(m,IM2,k,j,i) = u1_(m,IM2,k,j,i);
-        u0_(m,IM3,k,j,i) = u1_(m,IM3,k,j,i);
-        u0_(m,IEN,k,j,i) = u1_(m,IEN,k,j,i);
+
+      if (rad < rin) {
+        u0_(m,IDN,k,j,i) = sinkd;
+        u0_(m,IEN,k,j,i) = sinke;
+        u0_(m,IM1,k,j,i) = 0.0;
+        u0_(m,IM2,k,j,i) = 0.0;
+        u0_(m,IM3,k,j,i) = 0.0;
       }
-
-
-      // if (rad < rin) {
-      //   u0_(m,IDN,k,j,i) = sinkd;
-      //   u0_(m,IEN,k,j,i) = sinke;
-      //   u0_(m,IM1,k,j,i) = 0.0;
-      //   u0_(m,IM2,k,j,i) = 0.0;
-      //   u0_(m,IM3,k,j,i) = 0.0;
-      // }
     });
   }
 
@@ -988,7 +981,7 @@ void AddAccel(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real &rdm = psn_ti->r_dm;
   Real &rin = psn_ti->r_in;
   Real &rbin = psn_ti->rb_in;
-  Real rbmin = fmax(rbin,rin);
+  Real r_min = fmax(rbin,rin);
   Real grav = pmbp->punit->grav_constant();
 
   bool use_hernquist = psn_ti->use_Hernquist_potential;
@@ -1019,9 +1012,9 @@ void AddAccel(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     else{
       accel = AccelerationNFW(rad,mbh,mstar,rstar,mdm,rdm,grav);
     }
-    if (rad < rbmin) {
+    if (rad < r_min) {
       // Potential = -GM/(r^2+r_a^2*exp(-r^2/r_a^2))^0.5
-      Real r_a = 0.5*rbmin;
+      Real r_a = 0.5*r_min;
       Real fac = exp(-rad*rad/r_a/r_a);
       accel *= rad*rad*rad*(1-fac)/pow(rad*rad+r_a*r_a*fac,1.5);
     }
@@ -2086,6 +2079,7 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
     Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
+    // if (rad <= rmax_heat) {
     if (rmin_heat <= rad && rad <= rmax_heat) {
       // Real rho_dot = GetRadialVar(logrho_dot_slab,rad,logr0,logh,bins_heat);
       Real rho_stellar=0.0;
@@ -2109,6 +2103,7 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       }
       // add soft radius
       if (rad < 3.0*rmin_heat){
+        rho_dot   *= SQR(sin(0.25*M_PI*(rad/rmin_heat-1.0)));
         edens_dot *= SQR(sin(0.25*M_PI*(rad/rmin_heat-1.0)));
       }
       u0(m,IDN,k,j,i) += bdt * rho_dot;
