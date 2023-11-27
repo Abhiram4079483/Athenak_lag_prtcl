@@ -729,15 +729,14 @@ void StratCoolTimeStep(Mesh *pm){
     Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
     Real r_min = fmax(rin, rbin);
     Real window = 1.0;
-    // We taper off cooling at boundary/sink zones using a window function
-    if (r_min <= rad && rad <= rbout) window = 1.0;
-    else if (rad > rbout){
+
+    // We taper off cooling at boundary/sink zones using a smooth function
+    if (rad > rbout){
       Real abs_r = (rad/rbout -1.0)/(r_width_cool/rbout);
       window = exp(-abs_r * abs_r);
     }
-    else if (rad < r_min){
-      Real abs_r = (1.0 - rad/r_min)/(r_width_cool/r_min);
-      window = exp(-abs_r * abs_r);
+    else if (rad <= r_min){
+      window = SQR(sin(0.5*M_PI*(rad/r_min)));
     }
     // temperature in cgs unit
     Real temp = 1.0;
@@ -759,6 +758,12 @@ void StratCoolTimeStep(Mesh *pm){
                             (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating));
 
     if(use_dens_ceiling && (w0(m,IDN,k,j,i) > dens_ceiling)) cooling_heating = FLT_MIN;
+
+    // We can subcycle the cooling for gas within r_min,
+    // so set its cooling rate to FLT_MIN in this function
+    if (rad < r_min){
+      cooling_heating   = FLT_MIN;
+    }
     min_dt = fmin((eint/cooling_heating), min_dt);
   }, Kokkos::Min<Real>(dtnew_loc));
 #if MPI_PARALLEL_ENABLED
@@ -1122,18 +1127,15 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real bdt_now = 0.0;
 
     Real window = 1.0;
-    // We taper off cooling at boundary/sink zones using a window function
-    if (r_min <= rad && rad <= rbout) window = 1.0;
-    else if (rad > rbout){
+
+    // We taper off cooling at boundary/sink zones using a smooth function
+    if (rad > rbout){
       Real abs_r = (rad/rbout -1.0)/(r_width_cool/rbout);
       window = exp(-abs_r * abs_r);
     }
-    else if (rad < r_min){
-      Real abs_r = (1.0 - rad/r_min)/(r_width_cool/r_min);
-      window = exp(-abs_r * abs_r);
+    else if (rad <= r_min){
+      window = SQR(sin(0.5*M_PI*(rad/r_min)));
     }
-
-    
     while (sub_cycling) {
       Real lambda_cooling = ISMCoolFn(temp*temp_unit, T_floor_cool_cgs)/cooling_unit;
       Real cooling_heating =  window * dens * (dens * lambda_cooling - gamma_heating);
