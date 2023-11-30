@@ -146,7 +146,6 @@ struct pgen_sn_ti {
   Real sig_v_stellar; // Dispersion velocity of evolved stars
   Real mdot_stellar; // Mass addition rate due to loss from evolved stars
   Real edot_stellar; // Energy addition rate due to loss from evolved stars
-  Real rho0_stellar; // rho_*(r)=rho_*0/((r/R_*)(1+r/R_*)^2)
   DualArray1D<Real> logrho_dot_slab; // Array to density in radial shells
 
   // Real H;               // scale height of density, pressure at t=0
@@ -189,7 +188,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm);
 void SN_Ti_FinalWork(ParameterInput *pin, Mesh *pm);
 //----------------------------------------------------------------------------------------
 
-//! \f computes Hernquist density at radius r for given rhos, rs
+//! \f computes Hernquist density at radius r for given ms, rs
 KOKKOS_INLINE_FUNCTION
 static Real HernquistDens(const Real r, const Real ms, const Real rs) {
   return ms/(2.*M_PI)*(rs/r)/(pow((r+rs),3.0));
@@ -201,9 +200,10 @@ static Real HernquistMass(const Real r, const Real ms, const Real rs) {
   return ms*(SQR(r)/SQR(r+rs));
 }
 
-//! \f computes NFW density at radius r for given rhos, rs
+//! \f computes NFW density at radius r for given ms, rs
 KOKKOS_INLINE_FUNCTION
-static Real NFWDens(const Real r, const Real rhos, const Real rs) {
+static Real NFWDens(const Real r, const Real ms, const Real rs) {
+  Real rhos = ms/(4.0*M_PI*pow(rs,3.0));
   return rhos/((r/rs)*(1.0+SQR(r/rs)));
 }
 
@@ -217,7 +217,7 @@ static Real NFWMass(const Real r, const Real ms, const Real rs) {
 KOKKOS_INLINE_FUNCTION
 static Real AccelerationHernquist(const Real r, const Real m, const Real mc, const Real rc,
                          const Real ms, const Real rs, const Real g) {
-  return -g*(m+NFWMass(r,mc,rc)+HernquistMass(r,ms,rs))/SQR(r);
+  return -g*(m+HernquistMass(r,mc,rc)+NFWMass(r,ms,rs))/SQR(r);
 }
 
 KOKKOS_INLINE_FUNCTION
@@ -313,8 +313,6 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   Real rb_out = rb_out_kpc*pmbp->punit->kpc();
   psn_ti->rb_in  = rb_in;
   psn_ti->rb_out = rb_out;
-  psn_ti->rho0_stellar = psn_ti->m_star/(4.0*M_PI*pow(rb_out,3.0));
-  
 
   psn_ti->T_cold = pin->GetOrAddReal("problem","temp_cold",2e4)/pmbp->punit->temperature_cgs();
   psn_ti->T_hot = pin->GetOrAddReal("problem","temp_hot",1e6)/pmbp->punit->temperature_cgs();
@@ -2029,7 +2027,6 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real r_min = fmax(rbin, rin);
   Real mstar = psn_ti->m_star;
   Real rstar = psn_ti->r_star;
-  Real rho0_stellar = psn_ti->rho0_stellar;
 
   Real mbh = psn_ti->m_bh;
   Real mdm = psn_ti->m_dm;
@@ -2052,6 +2049,7 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real e_stellar_tot = 0.0;
 
   bool use_hernquist = psn_ti->use_Hernquist_potential;
+  Real m_star = psn_ti->m_star;
 
   Kokkos::parallel_reduce("add_and_sum_mdotstellar", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
   KOKKOS_LAMBDA(const int &idx, Real &m_stellar_tot_, Real &e_stellar_tot_) {
@@ -2084,15 +2082,17 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     // if (rad <= rmax_heat) {
     if (rmin_heat <= rad && rad <= rmax_heat) {
       // Real rho_dot = GetRadialVar(logrho_dot_slab,rad,logr0,logh,bins_heat);
-      Real rho_stellar=0.0;
+      Real rho_stellar   = 0.0;
+      Real mtot_enclosed = 0.0;
       if(use_hernquist){
-        rho_stellar = HernquistDens(rad,rho0_stellar,rstar);
+        rho_stellar = HernquistDens(rad,m_star,rstar);
+        mtot_enclosed = mbh + HernquistMass(rad,mstar,rstar) + NFWMass(rad,mdm,rdm);
       }
       else{
-        rho_stellar = NFWDens(rad,rho0_stellar,rstar);
+        rho_stellar = NFWDens(rad,m_star,rstar);
+        mtot_enclosed = mbh + NFWMass(rad,mstar,rstar) + NFWMass(rad,mdm,rdm);
       }
       Real rho_dot = mdot_stellar_norm*rho_stellar;
-      Real mtot_enclosed = mbh + NFWMass(rad,mstar,rstar) + NFWMass(rad,mdm,rdm);
       Real v_circ_sq = grav*mtot_enclosed/rad;
       Real edens_dot = rho_dot*SQR(sig_v_stellar);
       // soft function
