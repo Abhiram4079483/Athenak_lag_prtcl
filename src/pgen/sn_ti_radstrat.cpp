@@ -137,8 +137,10 @@ struct pgen_sn_ti {
   int  bins_heat;       // slabs for distributing supernovae (and also equilibrium heating)
   bool mom_corr;        // parameter to correct for momentum injection while injecting supernovae
   int  tot_n_sn;        // total number of supernovae injected in a single time step
+  Real rfade_entry;     // to store the fade radius at the entropy core radius
   // Parameters for heating by EUV
   Real hrate_euv;       // heating rate by extragalactic UV background
+  Real r_sn_by_r_fade;  // ratio between r_sn and r_fade
 
   // Parameters for heating by stellar mass loss
   bool use_stellar_mass_loss; // Switch on/off mass and energy input due to stellar mass loss
@@ -296,6 +298,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   // Get temperature in Kelvin
   Real temp0_cgs = pin->GetOrAddReal("problem", "T0_entry", 1e7);
   psn_ti->T0_entry = temp0_cgs/pmbp->punit->temperature_cgs();
+
+  // store the fade radius at the entropy core radius. rfade is 25 pc for n=0.1, T=1.5e7 K
+  psn_ti->rfade_entry = 25.0/pow(((n0_cgs/0.1)*(temp0_cgs/1.5e7)),1./3.); 
+
   Real pres0_cgs = n0_cgs*pmbp->punit->k_boltzmann_cgs*temp0_cgs;
   Real pres0_entry = pres0_cgs/pmbp->punit->pressure_cgs();
   Real gamma = pin->GetReal("hydro", "gamma"); // May need to change this for mhd?
@@ -340,12 +346,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti->use_sn_heating = pin->GetOrAddBoolean("problem","use_sn_heating", false);
   Real e_sn_cgs = pin->GetOrAddReal("problem","e_sn", 1.0e51);
   Real m_sn_sol = pin->GetOrAddReal("problem","m_sn", 1.0);
-  Real r_sn_inner_pc = pin->GetOrAddReal("problem","r_sn_inner", 30.0); // in pc 
-  Real r_sn_outer_pc = pin->GetOrAddReal("problem","r_sn_outer", 60.0); // in pc 
   psn_ti->e_sn = e_sn_cgs*pmbp->punit->erg();
   psn_ti->m_sn = m_sn_sol*pmbp->punit->msun();
-  psn_ti->r_sn_inner = r_sn_inner_pc*pmbp->punit->pc();
-  psn_ti->r_sn_outer = r_sn_outer_pc*pmbp->punit->pc();
+  psn_ti->r_sn_by_r_fade = pin->GetOrAddReal("problem","r_sn_by_r_fade", 0.8);
   psn_ti->max_n_sn = pin->GetOrAddInteger("problem","max_n_sn",800); // maximum allowed number of supernovae
   psn_ti->bins_heat = pin->GetOrAddInteger("problem","bins_heat", NREDUCTION_RADIAL); // number of slabs along the z-axis into which supernovae are distributed
   psn_ti->mom_corr = pin->GetOrAddBoolean("problem","mom_corr", false); // Parameter to toggle subtracting out any injected momentum while injecting supernovae
@@ -483,6 +486,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
         Real T_cgs = pgas/rho*pmbp->punit->temperature_cgs();
 
+        Real rfade = psn_ti->rfade_entry/pow((pgas/pres0_entry),1./3.);
+        Real rfade_pc = rfade*pmbp->punit->length_cgs()/pmbp->punit->pc_cgs;
+
         Real r_l = r*0.9;
         Real x_l = r_l / radentry;
         Real rho_l = DensFn(x_l,d_arr);
@@ -501,7 +507,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
         std::cout << "  r: " << r << " rho: " << rho << " temp_cgs: " << T_cgs 
                   << " pres: " << pgas << " dpdr: " << dpdr << " rhog: " << rhog 
-                  << " vcirc: " << v_circ << " vcirc_cgs: " <<  v_circ*pmbp->punit->velocity_cgs() << std::endl;
+                  << " vcirc: " << v_circ << " vcirc_cgs: " <<  v_circ*pmbp->punit->velocity_cgs() 
+                  << " rfade (pc): " << rfade_pc << std::endl;
       }
       std::cout << "===================================================" << std::endl;
     }
@@ -1692,6 +1699,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
   int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
 
+  Real gamma = eos.gamma;
+
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
@@ -1711,6 +1720,15 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real mstar = psn_ti->m_star;
   Real rstar = psn_ti->r_star;
 
+  bool use_hernquist = psn_ti->use_Hernquist_potential;
+  Real radentry = psn_ti->rad_entry;
+  Real rfade_entry = psn_ti->rfade_entry;
+  Real k0_entry = psn_ti->k0_entry;
+  Real xi = psn_ti->xi_entry;
+  Real dens0_entry = psn_ti->dens0_entry;
+  auto &d_arr = psn_ti->dens_arr;
+  Real r_sn_slab;
+
   int bins_heat = psn_ti->bins_heat;
   Real logr0 = psn_ti->logr_heat;
   Real logh = psn_ti->logh_heat;
@@ -1718,6 +1736,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real mstar_enclosed = NFWMass(psn_ti->rb_out, mstar, rstar);
   Real heat_rate_sn_enclosed = psn_ti->e_sn*mstar_enclosed*psn_ti->sn1a_per_m_star;
 
+  Real mstar_low, mstar_upp;
   // Variables for storing the locations of supernovae
   DualArray1D<Real> xcenter_sn;
   Kokkos::realloc(xcenter_sn, 3);
@@ -1733,8 +1752,22 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
     Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
 
-    Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
-    Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
+    Real x_slab = rad_slab/radentry;
+    Real rho_slab = DensFn(x_slab,d_arr);
+    Real k_slab = 0.5*k0_entry*(1.0+pow(x_slab,xi));
+    Real pgas_slab = k_slab*pow(rho_slab, gamma);
+    Real pres0_entry = k0_entry*pow(dens0_entry, gamma);
+    Real rfade_slab = rfade_entry/pow((pgas_slab/pres0_entry),1./3.);
+    Real r_sn_slab = rfade_slab*0.8;
+
+    if(use_hernquist){
+      mstar_low = HernquistMass(rad_slab_low, mstar, rstar);
+      mstar_upp = HernquistMass(rad_slab_upp, mstar, rstar);
+    }
+    else{
+      mstar_low = NFWMass(rad_slab_low, mstar, rstar);
+      mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
+    }
     Real mstar_enclosed = mstar_upp - mstar_low;
 
     Real expmean_n_sn = mstar_enclosed*psn_ti->sn1a_per_m_star*pm->dt;
@@ -1781,22 +1814,13 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         xcenter_sn_.template sync<DevExeSpace>();
         // std::cout << "random locations of supernovae generated" << std::endl;
 
-        auto r_sn_inner = psn_ti->r_sn_inner;
-        auto r_sn_outer = psn_ti->r_sn_outer;
-        auto r_core = psn_ti->rad_entry;
-        auto r_inner_core = r_core/4.0;
-        Real r_sn = r_sn_outer;
-        if (rad_sn < r_inner_core) r_sn = r_sn_inner*0.5; // Inject SN in a smaller SN if inside the central core
-        else if (rad_sn < r_core && rad_sn > r_inner_core) r_sn = r_sn_inner; 
-        else r_sn = r_sn_outer;
-        // std::cout << "beta " << beta << std::endl;
         auto m_sn = psn_ti->m_sn*beta;
         auto e_sn = psn_ti->e_sn*beta;
 
         auto &mesh_bcs_ = pm->mesh_bcs;
         auto &mesh_size_ = pm->mesh_size;
 
-        Real totvol = 0.0; // to store total volume of cells within r_sn
+        Real totvol = 0.0; // to store total volume of cells within r_sn_slab
         // Now calculate total volume of cells inside the injection region
 
         Kokkos::parallel_reduce("SNHeat_totvol",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
@@ -1823,7 +1847,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
           auto dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-          // check if cell is within r_sn of the SN
+          // check if cell is within r_sn_slab of the SN
           Real del_x1 = fabs(x1v-xcenter_sn_.d_view(0));
           Real del_x2 = fabs(x2v-xcenter_sn_.d_view(1));
           Real del_x3 = fabs(x3v-xcenter_sn_.d_view(2));
@@ -1848,7 +1872,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
           Real rad = sqrt(SQR(del_x1) + SQR(del_x2) + SQR(del_x3));
 
-          if(rad<r_sn) totvol_ = totvol_+dvol;
+          if(rad<r_sn_slab) totvol_ = totvol_+dvol;
 
         }, Kokkos::Sum<Real>(totvol));
 
@@ -1875,7 +1899,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
           Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-          // check if cell is within r_sn of the SN
+          // check if cell is within r_sn_slab of the SN
 
           Real del_x1 = fabs(x1v-xcenter_sn_.d_view(0));
           Real del_x2 = fabs(x2v-xcenter_sn_.d_view(1));
@@ -1902,7 +1926,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
           Real rad = sqrt(SQR(del_x1) + SQR(del_x2) + SQR(del_x3));
 
 
-          if(rad<r_sn) {
+          if(rad<r_sn_slab) {
             Real dmass_inj_per_cell = m_sn /totvol;
             Real deint_inj_per_cell = e_sn /totvol;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
