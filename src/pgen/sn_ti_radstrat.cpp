@@ -360,7 +360,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   if(psn_ti->adjust_rsn_res){
     if (global_variable::my_rank == 0) std::cout << "Warning: adjustable injection radius usage is switched on, r_inj could be larger than fade radius." << std::endl;
   }
-  psn_ti->rad_rsn_res = pin->GetOrAddBoolean("problem","rad_rsn_res", FLT_MAX); // radius outside which we start adjusting sn injection shell radius
+  psn_ti->rad_rsn_res = pin->GetOrAddReal("problem","rad_rsn_res", 1000.0)*pmbp->punit->kpc(); // radius outside which we start adjusting sn injection shell radius
 
   psn_ti->use_stellar_mass_loss = pin->GetOrAddBoolean("problem","use_stellar_mass_loss", false); // Switch on/off mass and energy input due to stellar mass loss
   psn_ti->mdot_stellar_norm = pin->GetOrAddReal("problem", "mdot_stellar", 2.5e-6)/pmbp->punit->myr();   // fractional mass loss from evolved stars normalised per Myr
