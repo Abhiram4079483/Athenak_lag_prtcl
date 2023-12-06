@@ -141,6 +141,8 @@ struct pgen_sn_ti {
   // Parameters for heating by EUV
   Real hrate_euv;       // heating rate by extragalactic UV background
   Real r_sn_by_r_fade;  // ratio between r_sn and r_fade
+  bool adjust_rsn_res;  // If True, we adjust the injection radius of supernovae such that r_sn is atleast 4*dxmax_slab
+  Real rad_rsn_res;      // radius outside which we start adjusting sn injection shell radius
 
   // Parameters for heating by stellar mass loss
   bool use_stellar_mass_loss; // Switch on/off mass and energy input due to stellar mass loss
@@ -300,7 +302,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti->T0_entry = temp0_cgs/pmbp->punit->temperature_cgs();
 
   // store the fade radius at the entropy core radius. rfade is 25 pc for n=0.1, T=1.5e7 K
-  psn_ti->rfade_entry = 25.0/pow(((n0_cgs/0.1)*(temp0_cgs/1.5e7)),1./3.); 
+  psn_ti->rfade_entry = (25.0*pmbp->punit->pc())/pow(((n0_cgs/0.1)*(temp0_cgs/1.5e7)),1./3.); 
 
   Real pres0_cgs = n0_cgs*pmbp->punit->k_boltzmann_cgs*temp0_cgs;
   Real pres0_entry = pres0_cgs/pmbp->punit->pressure_cgs();
@@ -354,6 +356,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti->mom_corr = pin->GetOrAddBoolean("problem","mom_corr", false); // Parameter to toggle subtracting out any injected momentum while injecting supernovae
   Real sn1a_per_mstar = pin->GetOrAddReal("problem","sn1a_per_m_star", 4.4e2); // (per Myr) per stellar mass (in 1e10 M*)
   psn_ti->sn1a_per_m_star = sn1a_per_mstar/(1e10 * pmbp->punit->msun() * pmbp->punit->myr()); // normalise
+  psn_ti->adjust_rsn_res = pin->GetOrAddBoolean("problem","adjust_rsn_res", false); // If True, we adjust the injection radius of supernovae such that r_sn is atleast 4*dxmax_slab
+  if(psn_ti->adjust_rsn_res){
+    if (global_variable::my_rank == 0) std::cout << "Warning: adjustable injection radius usage is switched on, r_inj could be larger than fade radius." << std::endl;
+  }
+  psn_ti->rad_rsn_res = pin->GetOrAddBoolean("problem","rad_rsn_res", FLT_MAX); // radius outside which we start adjusting sn injection shell radius
 
   psn_ti->use_stellar_mass_loss = pin->GetOrAddBoolean("problem","use_stellar_mass_loss", false); // Switch on/off mass and energy input due to stellar mass loss
   psn_ti->mdot_stellar_norm = pin->GetOrAddReal("problem", "mdot_stellar", 2.5e-6)/pmbp->punit->myr();   // fractional mass loss from evolved stars normalised per Myr
@@ -531,6 +538,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
     Real totcoolrate = 0.0;
     Real totvol = 0.0;
+
     if (global_variable::my_rank == 0) std::cout << "Now calculating total initial cooling rate" << std::endl;
     seed_perturb += nmkji*global_variable::my_rank;
     // Now calculate total cooling rate using a global sum
@@ -599,6 +607,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         // printf("rmax_heat = %.16f\n", rmax_heat);
         // printf("rad = %.16f\n", rad);
       }
+
     }, Kokkos::Sum<Real>(totcoolrate), Kokkos::Sum<Real>(totvol));
  
 #if MPI_PARALLEL_ENABLED
@@ -1728,6 +1737,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real dens0_entry = psn_ti->dens0_entry;
   auto &d_arr = psn_ti->dens_arr;
   Real r_sn_slab;
+  bool adjust_rsn_res = psn_ti->adjust_rsn_res;
+  Real rad_rsn_res = psn_ti->rad_rsn_res;
 
   int bins_heat = psn_ti->bins_heat;
   Real logr0 = psn_ti->logr_heat;
@@ -1823,8 +1834,11 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         Real totvol = 0.0; // to store total volume of cells within r_sn_slab
         // Now calculate total volume of cells inside the injection region
 
+        Real dxmax_rsn = std::numeric_limits<Real>::min();
+        Real this_r_sn = r_sn_slab; // Set energy injection radius to r_sn_slab by default
+
         Kokkos::parallel_reduce("SNHeat_totvol",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-        KOKKOS_LAMBDA(const int &idx, Real &totvol_) {
+        KOKKOS_LAMBDA(const int &idx, Real &totvol_, Real &max_dx_) {
           // compute n,k,j,i indices of thread
           int m = (idx)/nkji;
           int k = (idx - m*nkji)/nji;
@@ -1872,13 +1886,89 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
           Real rad = sqrt(SQR(del_x1) + SQR(del_x2) + SQR(del_x3));
 
-          if(rad<r_sn_slab) totvol_ = totvol_+dvol;
+          if(rad<this_r_sn){
+            totvol_ = totvol_+dvol;
+            Real dx1 = size.d_view(m).dx1;
+            Real dx2 = size.d_view(m).dx2;
+            Real dx3 = size.d_view(m).dx3;
+            Real dx_dirmax = fmax(dx1,fmax(dx2,dx3));
+            max_dx_ = fmax(max_dx_,dx_dirmax);
+          } 
 
-        }, Kokkos::Sum<Real>(totvol));
+        }, Kokkos::Sum<Real>(totvol),
+        Kokkos::Max<Real>(dxmax_rsn));
 
       #if MPI_PARALLEL_ENABLED
         MPI_Allreduce(MPI_IN_PLACE, &totvol, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+        MPI_Allreduce(MPI_IN_PLACE, &dx_max_rsn, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
       #endif
+
+        if(adjust_rsn_res && (rad_sn > rad_rsn_res && this_r_sn < 4.*dxmax_rsn)){
+          this_r_sn = 4.*dxmax_rsn;
+          if (global_variable::my_rank == 0 && pm->ncycle % psn_ti->ndiag == 0 && beta>0.99) {
+          std :: cout << std::scientific << "r_sn changed, " << this_r_sn << 
+          ", rfade_slab = " << rfade_slab << std::endl;
+        }
+          totvol = 0.0;
+          // Now recalculate the volume within the injection region
+
+          Kokkos::parallel_reduce("SNHeat_totvol",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+          KOKKOS_LAMBDA(const int &idx, Real &totvol_) {
+            // compute n,k,j,i indices of thread
+            int m = (idx)/nkji;
+            int k = (idx - m*nkji)/nji;
+            int j = (idx - m*nkji - k*nji)/nx1;
+            int i = (idx - m*nkji - k*nji - j*nx1) + is;
+            k += ks;
+            j += js;
+
+            Real &x1min = size.d_view(m).x1min;
+            Real &x1max = size.d_view(m).x1max;
+            Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+
+            Real &x2min = size.d_view(m).x2min;
+            Real &x2max = size.d_view(m).x2max;
+            Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+
+            Real &x3min = size.d_view(m).x3min;
+            Real &x3max = size.d_view(m).x3max;
+            Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+            auto dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+
+            // check if cell is within r_sn_slab of the SN
+            Real del_x1 = fabs(x1v-xcenter_sn_.d_view(0));
+            Real del_x2 = fabs(x2v-xcenter_sn_.d_view(1));
+            Real del_x3 = fabs(x3v-xcenter_sn_.d_view(2));
+
+            if (mesh_bcs_[BoundaryFace::inner_x1] == BoundaryFlag::periodic){
+              Real l1 = mesh_size_.x1max - mesh_size_.x1min;
+              del_x1 = fmin(del_x1, fabs(x1v-xcenter_sn_.d_view(0)-l1));
+              del_x1 = fmin(del_x1, fabs(x1v-xcenter_sn_.d_view(0)+l1));
+            }
+
+            if (mesh_bcs_[BoundaryFace::inner_x2] == BoundaryFlag::periodic){
+              Real l2 = mesh_size_.x2max - mesh_size_.x2min;
+              del_x2 = fmin(del_x2, fabs(x2v-xcenter_sn_.d_view(1)-l2));
+              del_x2 = fmin(del_x2, fabs(x2v-xcenter_sn_.d_view(1)+l2));
+            }
+
+            if (mesh_bcs_[BoundaryFace::inner_x3] == BoundaryFlag::periodic){
+              Real l3 = mesh_size_.x3max - mesh_size_.x3min;
+              del_x3 = fmin(del_x3, fabs(x3v-xcenter_sn_.d_view(2)-l3));
+              del_x3 = fmin(del_x3, fabs(x3v-xcenter_sn_.d_view(2)+l3));
+            }
+
+            Real rad = sqrt(SQR(del_x1) + SQR(del_x2) + SQR(del_x3));
+
+            if(rad<this_r_sn) totvol_ = totvol_+dvol;
+
+          }, Kokkos::Sum<Real>(totvol));
+
+        #if MPI_PARALLEL_ENABLED
+          MPI_Allreduce(MPI_IN_PLACE, &totvol, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+        #endif
+        }
 
         // auto dvol_ = size.d_view(0).dx1*size.d_view(0).dx2*size.d_view(0).dx3;
 
@@ -1899,7 +1989,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
           Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-          // check if cell is within r_sn_slab of the SN
+          // check if cell is within r_sn of the SN
 
           Real del_x1 = fabs(x1v-xcenter_sn_.d_view(0));
           Real del_x2 = fabs(x2v-xcenter_sn_.d_view(1));
@@ -1926,7 +2016,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
           Real rad = sqrt(SQR(del_x1) + SQR(del_x2) + SQR(del_x3));
 
 
-          if(rad<r_sn_slab) {
+          if(rad<this_r_sn) {
             Real dmass_inj_per_cell = m_sn /totvol;
             Real deint_inj_per_cell = e_sn /totvol;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
