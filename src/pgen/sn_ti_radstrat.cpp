@@ -1900,7 +1900,7 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
       #if MPI_PARALLEL_ENABLED
         MPI_Allreduce(MPI_IN_PLACE, &totvol, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-        MPI_Allreduce(MPI_IN_PLACE, &dx_max_rsn, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
+        MPI_Allreduce(MPI_IN_PLACE, &dxmax_rsn, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
       #endif
 
         if(adjust_rsn_res && (rad_sn > rad_rsn_res && this_r_sn < 4.*dxmax_rsn)){
