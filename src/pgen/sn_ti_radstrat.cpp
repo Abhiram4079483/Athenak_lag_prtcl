@@ -509,7 +509,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         Real dpdr = (pgas_r-pgas_l)/(r*0.2);
         Real rhog = rho*accel;
 
-        Real mtot_enclosed = mbh + NFWMass(r,mstar,rstar) + NFWMass(r,mdm,rdm);
+        Real mtot_enclosed = 0.0;
+        if(psn_ti->use_Hernquist_potential){
+          mtot_enclosed = mbh + HernquistMass(r,mstar,rstar) + NFWMass(r,mdm,rdm);
+        }
+        else{
+          mtot_enclosed = mbh + NFWMass(r,mstar,rstar) + NFWMass(r,mdm,rdm);
+        }
         Real v_circ = sqrt(grav*mtot_enclosed/r);
 
         std::cout << "  r: " << r << " rho: " << rho << " temp_cgs: " << T_cgs 
@@ -618,7 +624,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
     // Calculate expected heating rate due to supernovae
     // If we only consider stellar mass enclosed within rb_out
-    Real mstar_enclosed = NFWMass(rb_out, mstar, rstar);
+    Real mstar_enclosed = 0.0;
+    if(psn_ti->use_Hernquist_potential){
+      mstar_enclosed = HernquistMass(rb_out, mstar, rstar);
+    }
+    else{
+      mstar_enclosed = NFWMass(rb_out, mstar, rstar);
+    }
     Real mdot_stellar_enclosed = psn_ti->mdot_stellar_norm*mstar_enclosed;
     Real heat_rate_sn_enclosed = psn_ti->e_sn*mstar_enclosed*psn_ti->sn1a_per_m_star;
     Real heat_rate_mdot_enclosed = mdot_stellar_enclosed*SQR(psn_ti->sig_v_stellar);
@@ -638,10 +650,17 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
         Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
 
-        Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
-        Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
-        Real mstar_enclosed = mstar_upp - mstar_low;
-
+        Real mstar_enclosed = 0.0;
+        if(psn_ti->use_Hernquist_potential){
+          Real mstar_low = HernquistMass(rad_slab_low, mstar, rstar);
+          Real mstar_upp = HernquistMass(rad_slab_upp, mstar, rstar);
+          mstar_enclosed = mstar_upp - mstar_low;
+        }
+        else{
+          Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
+          Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
+          mstar_enclosed = mstar_upp - mstar_low;
+        }
         Real mdot_stellar_slab = psn_ti->mdot_stellar_norm*mstar_enclosed;
         Real vol_slab = (4./3.)*M_PI*(pow(rad_slab_upp,3)-pow(rad_slab_low,3));
         psn_ti->logrho_dot_slab.h_view(i_slab) = log10(mdot_stellar_slab/vol_slab);
@@ -1744,7 +1763,14 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real logr0 = psn_ti->logr_heat;
   Real logh = psn_ti->logh_heat;
 
-  Real mstar_enclosed = NFWMass(psn_ti->rb_out, mstar, rstar);
+  Real mstar_enclosed = 0.0;
+
+  if(psn_ti->use_Hernquist_potential){
+    HernquistMass(psn_ti->rb_out, mstar, rstar);
+  }
+  else{
+    NFWMass(psn_ti->rb_out, mstar, rstar);
+  }
   Real heat_rate_sn_enclosed = psn_ti->e_sn*mstar_enclosed*psn_ti->sn1a_per_m_star;
 
   Real mstar_low, mstar_upp;
@@ -2416,9 +2442,17 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       Real rad_slab_low = r_min * pow(ratio_slab, i_slab);
       Real rad_slab_upp = r_min * pow(ratio_slab, i_slab+1);
 
-      Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
-      Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
-      Real mstar_enclosed = mstar_upp - mstar_low;
+      Real mstar_enclosed = 0.0;
+      if(psn_ti->use_Hernquist_potential){
+        Real mstar_low = HernquistMass(rad_slab_low, mstar, rstar);
+        Real mstar_upp = HernquistMass(rad_slab_upp, mstar, rstar);
+        mstar_enclosed = mstar_upp - mstar_low;
+      }
+      else{
+        Real mstar_low = NFWMass(rad_slab_low, mstar, rstar);
+        Real mstar_upp = NFWMass(rad_slab_upp, mstar, rstar);
+        mstar_enclosed = mstar_upp - mstar_low;
+      }
 
       Real expmean_n_sn = mstar_enclosed*psn_ti->sn1a_per_m_star*pm->dt;
       int64_t seed_sn_ = -pm->ncycle-1; // seed for generating SN
@@ -2649,6 +2683,11 @@ void AddMdotHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   return;
 }
 
+
+void SN_Ti_FinalWork(ParameterInput *pin, Mesh *pm) {
+  delete psn_ti;
+}
+
 //---------------------------------------------------------------------------------------
 //! \fn RK4
 //! \brief 4th order runge kutta with method for calculating density
@@ -2705,7 +2744,7 @@ static Real DrhoDr(Real x, Real rho) {
 //-----------------------------------------------------------------------------------------
 //! \fn SolveDens()
 //! \brief calculates the profile of the density
-void SolveDens(DualArray1D<Real> &d_arr) {
+void SolveDensOuterBoundary(DualArray1D<Real> &d_arr) {
   int lntot = NLEN_DENS_ARRAY;
   int linner = lntot/2, louter = lntot/2-1;
   Real logh = 0.005;
@@ -2742,8 +2781,36 @@ void SolveDens(DualArray1D<Real> &d_arr) {
   d_arr.template sync<DevExeSpace>();
 }
 
-void SN_Ti_FinalWork(ParameterInput *pin, Mesh *pm) {
-  delete psn_ti;
+//-----------------------------------------------------------------------------------------
+//! \fn SolveDens()
+//! \brief calculates the profile of the density
+void SolveDens(DualArray1D<Real> &d_arr) {
+  int lntot = NLEN_DENS_ARRAY;
+  int linner = lntot/2, louter = lntot/2-1;
+  Real logh = 0.005;
+  Real x,h,dentry;
+  Real &densentry = psn_ti->dens0_entry;
+  d_arr.h_view(static_cast<int>(linner))=densentry;
+
+  //solve inward from boundary
+  dentry = densentry;
+  for (int ent=0; ent<linner; ent++) {
+    x = pow(10.0,-ent*logh);
+    h = pow(10.0,-(ent+1)*logh)-x;
+    dentry = RK4(DrhoDr,x,dentry,h);
+    d_arr.h_view(static_cast<int>(linner)-ent-1)=dentry;
+  }
+
+  //solve outward from bounday
+  dentry = densentry;
+  for (int ent=0; ent<louter; ent++) {
+    x = pow(10.0,ent*logh);
+    h = pow(10.0,(ent+1)*logh)-x;
+    dentry = RK4(DrhoDr,x,dentry,h);
+    d_arr.h_view(static_cast<int>(linner)+ent+1)=dentry;
+  }
+  d_arr.template modify<HostMemSpace>();
+  d_arr.template sync<DevExeSpace>();
 }
 
 Real DensFn(Real x, const DualArray1D<Real> &d_arr) {
