@@ -220,8 +220,9 @@ static Real NFWMass(const Real r, const Real ms, const Real rs) {
 //! \f computes NFW mass within radius r for given ms, rs
 KOKKOS_INLINE_FUNCTION
 static Real pNFWMass(const Real r, const Real ms, const Real rs) {
-  if(r>2.163*rs) return ms*(log(1+r/rs)-r/(rs+r))
-  else  return (r/rs)*ms*0.21621659401451154
+  if(r>2.163*rs) return ms*(log(1+r/rs)-r/(rs+r));
+  else  return (r/rs)*ms*0.21621659401451154;
+}
 
 //! \f computes gravitational acceleration
 KOKKOS_INLINE_FUNCTION
