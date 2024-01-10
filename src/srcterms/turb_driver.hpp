@@ -26,9 +26,7 @@ class TurbulenceDriver {
   DvceArray5D<Real> force, force_tmp1, force_tmp2;  // arrays used for turb forcing
   RNG_State rstate;                    // random state
 
-  DualArray1D<Real> xccc, xccs, xcsc, xcss, xscc, xscs, xssc, xsss;
-  DualArray1D<Real> yccc, yccs, ycsc, ycss, yscc, yscs, yssc, ysss;
-  DualArray1D<Real> zccc, zccs, zcsc, zcss, zscc, zscs, zssc, zsss;
+  DualArray2D<Real> aka, akb; //to store amplitude coefficients
   DualArray1D<Real> kx_mode, ky_mode, kz_mode;
   DvceArray3D<Real> xcos, xsin, ycos, ysin, zcos, zsin;
 
@@ -38,6 +36,7 @@ class TurbulenceDriver {
   Real tcorr, dedt;
   Real expo, exp_prl, exp_prp;
   int driving_type;
+  Real sol_fraction; // To store fraction of energy in solenoidal modes
   Real dt_turb_update;
   // Real t_last_update;
   int n_turb_updates_yet;

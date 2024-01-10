@@ -33,12 +33,7 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   force("force",1,1,1,1,1),
   force_tmp1("force_tmp1",1,1,1,1,1),
   force_tmp2("force_tmp2",1,1,1,1,1),
-  xccc("xccc",1),xccs("xccs",1),xcsc("xcsc",1),xcss("xcss",1),
-  xscc("xscc",1),xscs("xscs",1),xssc("xssc",1),xsss("xsss",1),
-  yccc("yccc",1),yccs("yccs",1),ycsc("ycsc",1),ycss("ycss",1),
-  yscc("yscc",1),yscs("yscs",1),yssc("yssc",1),ysss("ysss",1),
-  zccc("zccc",1),zccs("zccs",1),zcsc("zcsc",1),zcss("zcss",1),
-  zscc("zscc",1),zscs("zscs",1),zssc("zssc",1),zsss("zsss",1),
+  aka("aka",1,1),akb("zssc",1,1),
   kx_mode("kx_mode",1),ky_mode("ky_mode",1),kz_mode("kz_mode",1),
   xcos("xcos",1,1,1),xsin("xsin",1,1,1),ycos("ycos",1,1,1),
   ysin("ysin",1,1,1),zcos("zcos",1,1,1),zsin("zsin",1,1,1) {
@@ -68,6 +63,7 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   tcorr = pin->GetOrAddReal("turb_driving", "tcorr", 0.0);
   // update time for the turbulence driver
   dt_turb_update=pin->GetOrAddReal("turb_driving","dt_turb_update",0.01);
+  sol_fraction=pin->GetOrAddReal("turb_driving","sol_fraction",1.0); // To store fraction of energy in solenoidal modes
 
   if (global_variable::my_rank == 0){
     std::cout << "Initialising turbulence driving module" << std::endl << 
@@ -106,32 +102,8 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
     }
   }
 
-  Kokkos::realloc(xccc, mode_count);
-  Kokkos::realloc(xccs, mode_count);
-  Kokkos::realloc(xcsc, mode_count);
-  Kokkos::realloc(xcss, mode_count);
-  Kokkos::realloc(xscc, mode_count);
-  Kokkos::realloc(xscs, mode_count);
-  Kokkos::realloc(xssc, mode_count);
-  Kokkos::realloc(xsss, mode_count);
-
-  Kokkos::realloc(yccc, mode_count);
-  Kokkos::realloc(yccs, mode_count);
-  Kokkos::realloc(ycsc, mode_count);
-  Kokkos::realloc(ycss, mode_count);
-  Kokkos::realloc(yscc, mode_count);
-  Kokkos::realloc(yscs, mode_count);
-  Kokkos::realloc(yssc, mode_count);
-  Kokkos::realloc(ysss, mode_count);
-
-  Kokkos::realloc(zccc, mode_count);
-  Kokkos::realloc(zccs, mode_count);
-  Kokkos::realloc(zcsc, mode_count);
-  Kokkos::realloc(zcss, mode_count);
-  Kokkos::realloc(zscc, mode_count);
-  Kokkos::realloc(zscs, mode_count);
-  Kokkos::realloc(zssc, mode_count);
-  Kokkos::realloc(zsss, mode_count);
+  Kokkos::realloc(aka, 3, mode_count); // Amplitude of real component
+  Kokkos::realloc(akb, 3, mode_count); // Amplitude of imaginary component
 
   Kokkos::realloc(kx_mode, mode_count);
   Kokkos::realloc(ky_mode, mode_count);
@@ -341,32 +313,8 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
   int nhigh_sqr = SQR(nhigh);
   auto mode_count_ = mode_count;
 
-  auto xccc_ = xccc;
-  auto xccs_ = xccs;
-  auto xcsc_ = xcsc;
-  auto xcss_ = xcss;
-  auto xscc_ = xscc;
-  auto xscs_ = xscs;
-  auto xssc_ = xssc;
-  auto xsss_ = xsss;
-
-  auto yccc_ = yccc;
-  auto yccs_ = yccs;
-  auto ycsc_ = ycsc;
-  auto ycss_ = ycss;
-  auto yscc_ = yscc;
-  auto yscs_ = yscs;
-  auto yssc_ = yssc;
-  auto ysss_ = ysss;
-
-  auto zccc_ = zccc;
-  auto zccs_ = zccs;
-  auto zcsc_ = zcsc;
-  auto zcss_ = zcss;
-  auto zscc_ = zscc;
-  auto zscs_ = zscs;
-  auto zssc_ = zssc;
-  auto zsss_ = zsss;
+  auto aka_ = aka;
+  auto akb_ = akb;
 
   Real dkx, dky, dkz, kx, ky, kz;
   Real iky, ikz;
@@ -399,6 +347,7 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
 
     // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;
 
+    int no_dir=3;
     int nmode = 0;
     int nkx, nky, nkz, nsqr;
     for (nkx = 0; nkx <= nhigh; nkx++) {
@@ -424,198 +373,52 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
             ky = dky*nky;
             kz = dkz*nkz;
 
+            Real k[3] = {kx, ky, kz};
+            
+
             // Generate Fourier amplitudes
-            if (driving_type == 0) {
-              kiso = sqrt(SQR(kx) + SQR(ky) + SQR(kz));
-              if (kiso > 1e-16) {
-                norm = 1.0/pow(kiso,(ex+2.0)/2.0);
-              } else {
-                norm = 0.0;
-              }
-              if (nkz != 0) {
-                ikz = 1.0/(dkz*((Real) nkz));
 
-                xccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xccs_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xcsc_.h_view(nmode) = (nky==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                xcss_.h_view(nmode) = (nky==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                xscc_.h_view(nmode) = (nkx==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                xscs_.h_view(nmode) = (nkx==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                xssc_.h_view(nmode) = (nkx==0 || nky==0) ? 0.0 : RanGaussianSt(&(rstate));
-                xsss_.h_view(nmode) = (nkx==0 || nky==0) ? 0.0 : RanGaussianSt(&(rstate));
+            // if (driving_type == 0) {
+            kiso = sqrt(SQR(kx) + SQR(ky) + SQR(kz));
+            if (kiso > 1e-16) {
+              norm = 1.0/pow(kiso,(ex+2.0)/2.0);
+            } else {
+              norm = 0.0;
+            }
+            // } else if (driving_type == 1) {
+            //   no_dir = 2;
+            //   kprl = sqrt(SQR(kx));
+            //   kprp = sqrt(SQR(ky) + SQR(kz));
+            //   if (kprl > 1e-16 && kprp > 1e-16) {
+            //     norm = 1.0/pow(kprp,(ex_prp+1.0)/2.0)/pow(kprl,ex_prl/2.0);
+            //   } else {
+            //     norm = 0.0;
+            //   }
+            // }
+            Real ka = 0.0;
+            Real kb = 0.0;
 
-                yccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                yccs_.h_view(nmode) = RanGaussianSt(&(rstate));
-                ycsc_.h_view(nmode) = (nky==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                ycss_.h_view(nmode) = (nky==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                yscc_.h_view(nmode) = (nkx==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                yscs_.h_view(nmode) = (nkx==0)           ? 0.0 : RanGaussianSt(&(rstate));
-                yssc_.h_view(nmode) = (nkx==0 || nky==0) ? 0.0 : RanGaussianSt(&(rstate));
-                ysss_.h_view(nmode) = (nkx==0 || nky==0) ? 0.0 : RanGaussianSt(&(rstate));
+            for (int dir = 0; dir < no_dir; dir ++){
+              aka_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
+              akb_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
 
-                // imcompressibility
-                zccc_.h_view(nmode) =  ikz*( kx*xscs_.h_view(nmode)+ky*ycss_.h_view(nmode));
-                zccs_.h_view(nmode) = -ikz*( kx*xscc_.h_view(nmode)+ky*ycsc_.h_view(nmode));
-                zcsc_.h_view(nmode) =  ikz*( kx*xsss_.h_view(nmode)-ky*yccs_.h_view(nmode));
-                zcss_.h_view(nmode) =  ikz*(-kx*xssc_.h_view(nmode)+ky*yccc_.h_view(nmode));
-                zscc_.h_view(nmode) =  ikz*(-kx*xccs_.h_view(nmode)+ky*ysss_.h_view(nmode));
-                zscs_.h_view(nmode) =  ikz*( kx*xccc_.h_view(nmode)-ky*yssc_.h_view(nmode));
-                zssc_.h_view(nmode) = -ikz*( kx*xcss_.h_view(nmode)+ky*yscs_.h_view(nmode));
-                zsss_.h_view(nmode) =  ikz*( kx*xcsc_.h_view(nmode)+ky*yscc_.h_view(nmode));
-              } else if (nky != 0) {  // kz == 0
-                iky = 1.0/(dky*((Real) nky));
+              ka = ka + k[dir]*aka_.h_view(dir,nmode);
+              kb = kb + k[dir]*akb_.h_view(dir,nmode);
+            }
 
-                xccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xcsc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xscc_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                xssc_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                xccs_.h_view(nmode) = 0.0;
-                xscs_.h_view(nmode) = 0.0;
-                xcss_.h_view(nmode) = 0.0;
-                xsss_.h_view(nmode) = 0.0;
+            // Now decompose into solenoidal/compressive modes
+            if(norm > 0.){
+              for (int dir = 0; dir < no_dir; dir ++){
+                Real diva = k[dir]*ka/SQR(kiso);
+                Real divb = k[dir]*kb/SQR(kiso);
 
-                zccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                zcsc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                zscc_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                zssc_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                zccs_.h_view(nmode) = 0.0;
-                zcss_.h_view(nmode) = 0.0;
-                zscs_.h_view(nmode) = 0.0;
-                zsss_.h_view(nmode) = 0.0;
-
-                // incompressibility
-                yccc_.h_view(nmode) =  iky*kx*xssc_.h_view(nmode);
-                ycsc_.h_view(nmode) = -iky*kx*xscc_.h_view(nmode);
-                yscc_.h_view(nmode) = -iky*kx*xcsc_.h_view(nmode);
-                yssc_.h_view(nmode) =  iky*kx*xccc_.h_view(nmode);
-                yccs_.h_view(nmode) = 0.0;
-                ycss_.h_view(nmode) = 0.0;
-                yscs_.h_view(nmode) = 0.0;
-                ysss_.h_view(nmode) = 0.0;
-              } else {  // kz == ky == 0, kx != 0 by initial if statement
-                zccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                zscc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                zcsc_.h_view(nmode) = 0.0;
-                zssc_.h_view(nmode) = 0.0;
-                zccs_.h_view(nmode) = 0.0;
-                zcss_.h_view(nmode) = 0.0;
-                zscs_.h_view(nmode) = 0.0;
-                zsss_.h_view(nmode) = 0.0;
-
-                yccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                yscc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                ycsc_.h_view(nmode) = 0.0;
-                yssc_.h_view(nmode) = 0.0;
-                yccs_.h_view(nmode) = 0.0;
-                ycss_.h_view(nmode) = 0.0;
-                yscs_.h_view(nmode) = 0.0;
-                ysss_.h_view(nmode) = 0.0;
-
-                // incompressibility
-                xccc_.h_view(nmode) = 0.0;
-                xscc_.h_view(nmode) = 0.0;
-                xcsc_.h_view(nmode) = 0.0;
-                xssc_.h_view(nmode) = 0.0;
-                xccs_.h_view(nmode) = 0.0;
-                xscs_.h_view(nmode) = 0.0;
-                xcss_.h_view(nmode) = 0.0;
-                xsss_.h_view(nmode) = 0.0;
-              }
-            } else if (driving_type == 1) {
-              kprl = sqrt(SQR(kx));
-              kprp = sqrt(SQR(ky) + SQR(kz));
-              if (kprl > 1e-16 && kprp > 1e-16) {
-                norm = 1.0/pow(kprp,(ex_prp+1.0)/2.0)/pow(kprl,ex_prl/2.0);
-              } else {
-                norm = 0.0;
-              }
-
-              if (nky != 0) {
-                iky = 1.0/(dky*((Real) nky));
-
-                xccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xccs_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xcsc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xcss_.h_view(nmode) = RanGaussianSt(&(rstate));
-                xscc_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                xscs_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                xssc_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-                xsss_.h_view(nmode) = (nkx==0) ? 0.0 : RanGaussianSt(&(rstate));
-
-                // incompressibility
-                yccc_.h_view(nmode) =  iky*(kx*xssc_.h_view(nmode));
-                yccs_.h_view(nmode) =  iky*(kx*xsss_.h_view(nmode));
-                ycsc_.h_view(nmode) = -iky*(kx*xscc_.h_view(nmode));
-                ycss_.h_view(nmode) = -iky*(kx*xscs_.h_view(nmode));
-                yscc_.h_view(nmode) = -iky*(kx*xcsc_.h_view(nmode));
-                yscs_.h_view(nmode) = -iky*(kx*xcss_.h_view(nmode));
-                yssc_.h_view(nmode) =  iky*(kx*xccc_.h_view(nmode));
-                ysss_.h_view(nmode) =  iky*(kx*xccs_.h_view(nmode));
-
-                zccc_.h_view(nmode) = 0.0;
-                zccs_.h_view(nmode) = 0.0;
-                zcsc_.h_view(nmode) = 0.0;
-                zcss_.h_view(nmode) = 0.0;
-                zscc_.h_view(nmode) = 0.0;
-                zscs_.h_view(nmode) = 0.0;
-                zssc_.h_view(nmode) = 0.0;
-                zsss_.h_view(nmode) = 0.0;
-              } else {  // ky == 0
-                yccc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                yscc_.h_view(nmode) = RanGaussianSt(&(rstate));
-                ycsc_.h_view(nmode) = 0.0;
-                yssc_.h_view(nmode) = 0.0;
-                yccs_.h_view(nmode) = 0.0;
-                ycss_.h_view(nmode) = 0.0;
-                yscs_.h_view(nmode) = 0.0;
-                ysss_.h_view(nmode) = 0.0;
-
-                // incompressibility
-                xccc_.h_view(nmode) = 0.0;
-                xscc_.h_view(nmode) = 0.0;
-                xcsc_.h_view(nmode) = 0.0;
-                xssc_.h_view(nmode) = 0.0;
-                xccs_.h_view(nmode) = 0.0;
-                xscs_.h_view(nmode) = 0.0;
-                xcss_.h_view(nmode) = 0.0;
-                xsss_.h_view(nmode) = 0.0;
-
-                zccc_.h_view(nmode) = 0.0;
-                zscc_.h_view(nmode) = 0.0;
-                zcsc_.h_view(nmode) = 0.0;
-                zssc_.h_view(nmode) = 0.0;
-                zccs_.h_view(nmode) = 0.0;
-                zcss_.h_view(nmode) = 0.0;
-                zscs_.h_view(nmode) = 0.0;
-                zsss_.h_view(nmode) = 0.0;
+                Real curla = aka_.h_view(dir,nmode) - divb;
+                Real curlb = akb_.h_view(dir,nmode) - diva;
+                aka_.h_view(dir,nmode) = sol_fraction*curla+(1.0-sol_fraction)*divb;
+                akb_.h_view(dir,nmode) = sol_fraction*curlb+(1.0-sol_fraction)*diva;
               }
             }
-            // normalization
-            xccc_.h_view(nmode) *= norm;
-            xscc_.h_view(nmode) *= norm;
-            xcsc_.h_view(nmode) *= norm;
-            xssc_.h_view(nmode) *= norm;
-            xccs_.h_view(nmode) *= norm;
-            xscs_.h_view(nmode) *= norm;
-            xcss_.h_view(nmode) *= norm;
-            xsss_.h_view(nmode) *= norm;
-            yccc_.h_view(nmode) *= norm;
-            yscc_.h_view(nmode) *= norm;
-            ycsc_.h_view(nmode) *= norm;
-            yssc_.h_view(nmode) *= norm;
-            yccs_.h_view(nmode) *= norm;
-            yscs_.h_view(nmode) *= norm;
-            ycss_.h_view(nmode) *= norm;
-            ysss_.h_view(nmode) *= norm;
-            zccc_.h_view(nmode) *= norm;
-            zscc_.h_view(nmode) *= norm;
-            zcsc_.h_view(nmode) *= norm;
-            zssc_.h_view(nmode) *= norm;
-            zccs_.h_view(nmode) *= norm;
-            zscs_.h_view(nmode) *= norm;
-            zcss_.h_view(nmode) *= norm;
-            zsss_.h_view(nmode) *= norm;
-
+            
             nmode++;
           }
         }
@@ -623,56 +426,10 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
     }
     // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on host" << std::endl;
 
-    xccc_.template modify<HostMemSpace>();
-    xccc_.template sync<DevExeSpace>();
-    xccs_.template modify<HostMemSpace>();
-    xccs_.template sync<DevExeSpace>();
-    xcsc_.template modify<HostMemSpace>();
-    xcsc_.template sync<DevExeSpace>();
-    xcss_.template modify<HostMemSpace>();
-    xcss_.template sync<DevExeSpace>();
-    xscc_.template modify<HostMemSpace>();
-    xscc_.template sync<DevExeSpace>();
-    xscs_.template modify<HostMemSpace>();
-    xscs_.template sync<DevExeSpace>();
-    xssc_.template modify<HostMemSpace>();
-    xssc_.template sync<DevExeSpace>();
-    xsss_.template modify<HostMemSpace>();
-    xsss_.template sync<DevExeSpace>();
-
-    yccc_.template modify<HostMemSpace>();
-    yccc_.template sync<DevExeSpace>();
-    yccs_.template modify<HostMemSpace>();
-    yccs_.template sync<DevExeSpace>();
-    ycsc_.template modify<HostMemSpace>();
-    ycsc_.template sync<DevExeSpace>();
-    ycss_.template modify<HostMemSpace>();
-    ycss_.template sync<DevExeSpace>();
-    yscc_.template modify<HostMemSpace>();
-    yscc_.template sync<DevExeSpace>();
-    yscs_.template modify<HostMemSpace>();
-    yscs_.template sync<DevExeSpace>();
-    yssc_.template modify<HostMemSpace>();
-    yssc_.template sync<DevExeSpace>();
-    ysss_.template modify<HostMemSpace>();
-    ysss_.template sync<DevExeSpace>();
-
-    zccc_.template modify<HostMemSpace>();
-    zccc_.template sync<DevExeSpace>();
-    zccs_.template modify<HostMemSpace>();
-    zccs_.template sync<DevExeSpace>();
-    zcsc_.template modify<HostMemSpace>();
-    zcsc_.template sync<DevExeSpace>();
-    zcss_.template modify<HostMemSpace>();
-    zcss_.template sync<DevExeSpace>();
-    zscc_.template modify<HostMemSpace>();
-    zscc_.template sync<DevExeSpace>();
-    zscs_.template modify<HostMemSpace>();
-    zscs_.template sync<DevExeSpace>();
-    zssc_.template modify<HostMemSpace>();
-    zssc_.template sync<DevExeSpace>();
-    zsss_.template modify<HostMemSpace>();
-    zsss_.template sync<DevExeSpace>();
+    aka_.template modify<HostMemSpace>();
+    aka_.template sync<DevExeSpace>();
+    akb_.template modify<HostMemSpace>();
+    akb_.template sync<DevExeSpace>();
 
     // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on device" << std::endl;
     auto xcos_ = xcos;
@@ -685,32 +442,15 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
     for (int n=0; n<mode_count_; n++) {
       par_for("force_compute", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        force_tmp2_(m,0,k,j,i) += xccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xcsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xcss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,0,k,j,i) += xsss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
 
-        force_tmp2_(m,1,k,j,i) += yccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += yccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += ycsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += ycss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += yscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += yscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += yssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,1,k,j,i) += ysss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        Real forc_real = ( xcos_(m,n,i)*ycos_(m,n,j) - xsin_(m,n,i)*ysin_(m,n,j) ) * zcos_(m,n,k) -
+                         ( xsin_(m,n,i)*ycos_(m,n,j) + xcos_(m,n,i)*ysin_(m,n,j) ) * zsin_(m,n,k);
+        Real forc_imag = ( ycos_(m,n,j)*zsin_(m,n,k) + ysin_(m,n,j)*zcos_(m,n,k) ) * xcos_(m,n,i) +
+                         ( ycos_(m,n,j)*zcos_(m,n,k) - ysin_(m,n,j)*zsin_(m,n,k) ) * xsin_(m,n,i);
 
-        force_tmp2_(m,2,k,j,i) += zccc_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zccs_.d_view(n)*xcos_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zcsc_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zcss_.d_view(n)*xcos_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zscc_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zscs_.d_view(n)*xsin_(m,n,i)*ycos_(m,n,j)*zsin_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zssc_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zcos_(m,n,k);
-        force_tmp2_(m,2,k,j,i) += zsss_.d_view(n)*xsin_(m,n,i)*ysin_(m,n,j)*zsin_(m,n,k);
+        for (int dir = 0; dir < no_dir; dir ++){
+          force_tmp2_(m,dir,k,j,i) += aka_.d_view(dir,n)*forc_real - akb_.d_view(dir,n)*forc_imag;
+        } 
       });
     }
     // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ computed." << std::endl;
