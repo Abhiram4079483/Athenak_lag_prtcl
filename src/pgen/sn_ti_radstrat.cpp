@@ -1428,8 +1428,8 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     tot_m += dens*vol;
     // add passive scalars
     if(nscalars>=1){
-      tot_trc_m1 += w0(m,nhydro,k,j,i)*vol;
-      if(nscalars>=2) tot_trc_m2 += w0(m,nhydro+1,k,j,i)*vol;
+      tot_trc_m1 += w0(m,nhydro,k,j,i)*u0(m,IDN,k,j,i)*vol;
+      if(nscalars>=2) tot_trc_m2 += w0(m,nhydro+1,k,j,i)*u0(m,IDN,k,j,i)*vol;
     }
     tot_e += w0(m,IEN,k,j,i)*vol;
 
@@ -1531,7 +1531,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 //! \brief Sets user-defined history output
 // Develop this later
 void UserHistOutput(HistoryData *pdata, Mesh *pm) {
-  const int nhist_user = 11;
+  const int nhist_user = 12;
   pdata->nhist = nhist_user;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -1542,7 +1542,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   }
   const char *data_label[nhist_user] = {
     "Mtot", "Etot ", "Coolr ", "Mdot_in", "Edot_in ", "Mdot_out ", "Edot_out ", 
-    "Mtot_scalar ", "Mdot_sn ", "Heatr_sn ", "Edot_equ "
+    "Mtot_scalar1 ", "Mtot_scalar2 ", "Mdot_sn ", "Heatr_sn ", "Edot_equ "
   };
   for (int n=0; n<nhist_user; ++n) {
     pdata->label[n] = data_label[n];
@@ -1553,7 +1553,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   Real gm1 = eos.gamma - 1.0;
   Real gamma = eos.gamma;
   // capture class variables for kernel
-  // auto &u0_ = pm->pmb_pack->phydro->u0;
+  auto &u0_ = pm->pmb_pack->phydro->u0;
   auto &w0 = pm->pmb_pack->phydro->w0;
   auto &size = pm->pmb_pack->pmb->mb_size;
 
@@ -1627,15 +1627,15 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 
     dens = w0(m,IDN,k,j,i);
     Real Mtot = dens*vol;
-    Real Mtot_scalar = 0.0;
-
     // add passive scalars
+    Real Mtot_scalar1 = 0.0;
+    Real Mtot_scalar2 = 0.0;
     if(nscalars>=1){
-      for (int n=nhydro; n<(nhydro+1); ++n) {
-        Real scalar_dens = w0(m,n,k,j,i);
-        Mtot_scalar += scalar_dens*vol;
-      }
+      Mtot_scalar1 = w0(m,nhydro,  k,j,i)*u0_(m,IDN,k,j,i)*vol;
     }
+    if (nscalars>=2){
+      Mtot_scalar2 = w0(m,nhydro+1,k,j,i)*u0_(m,IDN,k,j,i)*vol;
+    } 
     Real velr = (velx*x1v+vely*x2v+velz*x3v)/rad;
     //Real momsqr = SQR(u0_(m,IM1,k,j,i))+SQR(u0_(m,IM2,k,j,i))+SQR(u0_(m,IM3,k,j,i));
     //Real temp = gm1 * (u0_(m,IEN,k,j,i) - momsqr/u0_(m,IDN,k,j,i)) / u0_(m,IDN,k,j,i);
@@ -1681,7 +1681,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     hvars.the_array[4] = Edot_in;
     hvars.the_array[5] = Mdot_out;
     hvars.the_array[6] = Edot_out;
-    hvars.the_array[7] = Mtot_scalar;
+    hvars.the_array[7] = Mtot_scalar1;
+    hvars.the_array[8] = Mtot_scalar2;
 
     // fill rest of the_array with zeros, if nhist < NHISTORY_VARIABLES
     for (int n=nhist_user; n<NREDUCTION_VARIABLES; ++n) {
@@ -1693,21 +1694,21 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb));
 
   // store data into hdata array
-  for (int n=0; n<8; ++n) {
+  for (int n=0; n<9; ++n) {
     pdata->hdata[n] = sum_this_mb.the_array[n];
   }
   if (global_variable::my_rank == 0){
     Real mdot_sn = 0.0;
     mdot_sn = psn_ti->tot_n_sn*psn_ti->m_sn/pm->dt;
     Real heat_rate_sn = psn_ti->tot_n_sn*psn_ti->e_sn/pm->dt;
-    pdata->hdata[8] = mdot_sn;
-    pdata->hdata[9] = heat_rate_sn;
+    pdata->hdata[9] = mdot_sn;
+    pdata->hdata[10] = heat_rate_sn;
 
-    if(psn_ti->use_equ_heating) pdata->hdata[10] = psn_ti->hrate_equ;
-    else pdata->hdata[10] = 0.0;
+    if(psn_ti->use_equ_heating) pdata->hdata[11] = psn_ti->hrate_equ;
+    else pdata->hdata[11] = 0.0;
   }
   else{
-    for (int index=8; index<nhist_user; index++) pdata->hdata[index] = 0.0;
+    for (int index=9; index<nhist_user; index++) pdata->hdata[index] = 0.0;
   }
   return;
 }
@@ -2049,8 +2050,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
             u0(m,IEN,k,j,i) += deint_inj_per_cell;
             // u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
             // Add passive scalar into regions where SN are injected
-            for (int n=nhydro; n<(nhydro+1); ++n) {
-              u0(m,n,k,j,i) += dmass_inj_per_cell;
+            if(nscalars>1){
+              u0(m,nhydro,k,j,i) += dmass_inj_per_cell;
             }
           }
         });
@@ -2254,9 +2255,7 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       m_stellar_tot_ += bdt * rho_dot * dvol;
       e_stellar_tot_ += bdt * edens_dot * dvol;
       if (nscalars>=2){
-        for (int n=nhydro+1; n<(nhydro+2); ++n) {
-          u0(m,n,k,j,i) += bdt * rho_dot;
-        }
+        u0(m,nhydro+1,k,j,i) += bdt * rho_dot;
       }
     }
   }, Kokkos::Sum<Real>(m_stellar_tot), Kokkos::Sum<Real>(e_stellar_tot));
