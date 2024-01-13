@@ -1930,8 +1930,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         MPI_Allreduce(MPI_IN_PLACE, &dxmax_rsn, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
       #endif
 
-        if(adjust_rsn_res && (rad_sn > rad_rsn_res && this_r_sn < 3.*dxmax_rsn)){
-          this_r_sn = fmax(3.*dxmax_rsn,0.95*rfade_slab);
+        if(adjust_rsn_res && (rad_sn > rad_rsn_res && this_r_sn < 4.*dxmax_rsn)){
+          this_r_sn = fmax(4.*dxmax_rsn,0.95*rfade_slab);
           if (global_variable::my_rank == 0 && pm->ncycle % psn_ti->ndiag == 0 && beta>0.99) {
           std :: cout << std::scientific << "r_sn changed, " << this_r_sn << 
           ", rfade_slab = " << rfade_slab << std::endl;
