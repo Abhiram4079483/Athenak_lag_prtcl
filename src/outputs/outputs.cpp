@@ -20,6 +20,7 @@
 //!                  is defined at start of outputs.hpp file]
 //!   - file_type = tab,vtk,hst,bin,rst
 //!   - dt        = problem time between outputs
+//!   - dt_wall   = wall time between outputs in s - edit by Rajsekhar Mohapatra
 //!
 //! EXAMPLE of an <output[n]> block for a TAB dump:
 //!   <output3>
@@ -80,12 +81,21 @@ Outputs::Outputs(ParameterInput *pin, Mesh *pm) {
         opar.dcycle = 0;
       }
 
+      if (pin->DoesParameterExist(opar.block_name,"dt_wall")){
+        // use dt_wall for restart files only
+        opar.dt_wall = pin->GetReal(opar.block_name,"dt_wall");
+        opar.last_wall_time = 0.0;
+      }
+      else{
+        opar.dt_wall=0.0;
+      }
       if (opar.dcycle == 0 && opar.dt <= 0.0) continue;  // only add output if dt>0
 
       // set file number, basename, and format
       opar.file_number = pin->GetOrAddInteger(opar.block_name,"file_number",0);
       opar.file_basename = pin->GetString("job","basename");
       opar.file_type = pin->GetString(opar.block_name,"file_type");
+
 
       // read slicing options.  Check that slice is within mesh
       if (pin->DoesParameterExist(opar.block_name,"slice_x1")) {

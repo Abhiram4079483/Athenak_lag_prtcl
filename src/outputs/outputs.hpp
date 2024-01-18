@@ -92,6 +92,7 @@ struct OutputParameters {
   std::string variable;
   std::string data_format;
   Real last_time, dt;
+  Real last_wall_time, dt_wall; // We shall use this for restart files only
   int dcycle;  // enables outputs every 'dcycle'
   int file_number;
   int gid;

@@ -77,7 +77,7 @@ BaseTypeOutput::BaseTypeOutput(OutputParameters opar, Mesh *pm) :
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Force variable requested in <output> block '"
        << out_params.block_name << "' but no Force object has been constructed."
-       << std::endl << "Input file is likely missing a <forcing> block" << std::endl;
+       << std::endl << "Input file is likely missing a <turb_driving> block" << std::endl;
     exit(EXIT_FAILURE);
   }
   if (ivar==42 && (pm->pmb_pack->prad == nullptr)) {
