@@ -1212,14 +1212,15 @@ void AddISMCooling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       sum0++;
     }
   }, Kokkos::Sum<int>(nsubcycle), Kokkos::Sum<int>(nsubcycle_count));
-#if MPI_PARALLEL_ENABLED
-  int* pnsubcycle = &(nsubcycle);
-  int* pnsubcycle_count = &(nsubcycle_count);
-  MPI_Allreduce(MPI_IN_PLACE, pnsubcycle, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, pnsubcycle_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-#endif
-  if (global_variable::my_rank == 0) {
-    if (psn_ti->ndiag>0 && pm->ncycle % psn_ti->ndiag == 0) {
+  // Perform and MPI_allreduce only when we want to print this output
+  if (psn_ti->ndiag>0 && pm->ncycle % psn_ti->ndiag == 0) {
+  #if MPI_PARALLEL_ENABLED
+    int* pnsubcycle = &(nsubcycle);
+    int* pnsubcycle_count = &(nsubcycle_count);
+    MPI_Allreduce(MPI_IN_PLACE, pnsubcycle, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, pnsubcycle_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+  #endif
+    if (global_variable::my_rank == 0) {
       if (nsubcycle>0 || nsubcycle_count >0) {
         std::cout << " nsubcycle_cell=" << nsubcycle << std::endl
                   << " nsubcycle_count=" << nsubcycle_count << std::endl;
@@ -1288,11 +1289,12 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     }
   }, Kokkos::Sum<int>(nceiling_count));
   // Can print a statement here if temperature ceiling is applied
-  #if MPI_PARALLEL_ENABLED
-  MPI_Allreduce(MPI_IN_PLACE, &nceiling_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
-#endif
-  if (global_variable::my_rank == 0) {
-    if (psn_ti->ndiag>0 && pm->ncycle % psn_ti->ndiag == 0) {
+  // Perform and MPI_allreduce only when we want to print this output
+  if (psn_ti->ndiag>0 && pm->ncycle % psn_ti->ndiag == 0) {
+    #if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &nceiling_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+  #endif
+    if (global_variable::my_rank == 0) {
       if (nceiling_count >0) {
         std::cout << " Temperature ceiling implementation is active." << std::endl;
         std::cout << " nceiling_count=" << nceiling_count << std::endl;
@@ -2260,14 +2262,15 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     }
   }, Kokkos::Sum<Real>(m_stellar_tot), Kokkos::Sum<Real>(e_stellar_tot));
 
-
-#if MPI_PARALLEL_ENABLED
-  MPI_Allreduce(MPI_IN_PLACE, &m_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &e_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-#endif
+  // Perform the MPI_Allreduce only when we need to print, since these variables are otherwise unused
   if (pm->ncycle % psn_ti->ndiag == 0 && global_variable::my_rank == 0 && beta > 0.99){
-    std::cout << "mdot_stellar = " << m_stellar_tot/bdt << std::endl;
-    std::cout << "edot_stellar = " << e_stellar_tot/bdt << std::endl;
+
+  #if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &m_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &e_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  #endif
+      std::cout << "mdot_stellar = " << m_stellar_tot/bdt << std::endl;
+      std::cout << "edot_stellar = " << e_stellar_tot/bdt << std::endl;
   }
 
   return;
