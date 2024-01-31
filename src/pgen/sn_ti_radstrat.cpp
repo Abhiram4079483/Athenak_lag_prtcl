@@ -1291,7 +1291,7 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   // Can print a statement here if temperature ceiling is applied
   // Perform and MPI_allreduce only when we want to print this output
   if (psn_ti->ndiag>0 && pm->ncycle % psn_ti->ndiag == 0) {
-    #if MPI_PARALLEL_ENABLED
+  #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &nceiling_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
   #endif
     if (global_variable::my_rank == 0) {
@@ -2263,14 +2263,16 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   }, Kokkos::Sum<Real>(m_stellar_tot), Kokkos::Sum<Real>(e_stellar_tot));
 
   // Perform the MPI_Allreduce only when we need to print, since these variables are otherwise unused
-  if (pm->ncycle % psn_ti->ndiag == 0 && global_variable::my_rank == 0 && beta > 0.99){
+  if (pm->ncycle % psn_ti->ndiag == 0 && beta > 0.99){
 
   #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &m_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
     MPI_Allreduce(MPI_IN_PLACE, &e_stellar_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   #endif
+    if(global_variable::my_rank == 0 ) {
       std::cout << "mdot_stellar = " << m_stellar_tot/bdt << std::endl;
       std::cout << "edot_stellar = " << e_stellar_tot/bdt << std::endl;
+    }
   }
 
   return;
@@ -2532,19 +2534,20 @@ void AddEquHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       }
     }, Kokkos::Sum<Real>(q_equ_tot), Kokkos::Sum<Real>(q_sn_tot));
   }
-
+  if (pm->ncycle % psn_ti->ndiag == 0){
 #if MPI_PARALLEL_ENABLED
   MPI_Allreduce(MPI_IN_PLACE, &q_equ_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &q_sn_tot, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
 #endif
 
-  psn_ti->hrate_equ = q_equ_tot/bdt;
-  psn_ti->hrate_sn = q_sn_tot/bdt;
+    psn_ti->hrate_equ = q_equ_tot/bdt;
+    psn_ti->hrate_sn = q_sn_tot/bdt;
 
-  if (pm->ncycle % psn_ti->ndiag == 0 && global_variable::my_rank == 0 && beta > 0.99){
-    std::cout << "tot_cool_rate = " << q_cool_tot << std::endl;
-    std::cout << "equ_heat_rate = " << q_equ_tot/bdt << std::endl;
-    std::cout << "SN1a_heat_rate = " << q_sn_tot/bdt  << std::endl;
+    if (global_variable::my_rank == 0 && beta > 0.99){
+      std::cout << "tot_cool_rate = " << q_cool_tot << std::endl;
+      std::cout << "equ_heat_rate = " << q_equ_tot/bdt << std::endl;
+      std::cout << "SN1a_heat_rate = " << q_sn_tot/bdt  << std::endl;
+    }
   }
   return;
 }
