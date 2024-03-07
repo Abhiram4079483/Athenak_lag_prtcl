@@ -28,6 +28,7 @@
 #include <iostream>
 #include <string>
 #include <memory>
+#include <cstdio> // sscanf
 
 // Athena headers
 #include "athena.hpp"
@@ -275,8 +276,7 @@ int main(int argc, char *argv[]) {
   // Note these steps must occur after Mesh (including MeshBlocks and MeshBlockPack)
   // is fully constructed.
 
-  pmesh->pmb_pack->AddCoordinates(pinput);
-  pmesh->pmb_pack->AddPhysics(pinput);
+  pmesh->AddCoordinatesAndPhysics(pinput);
   if (!res_flag) {
     // set ICs using ProblemGenerator constructor for new runs
     pmesh->pgen = std::make_unique<ProblemGenerator>(pinput, pmesh);
@@ -290,8 +290,8 @@ int main(int argc, char *argv[]) {
   // Construct Driver and Outputs. Actual outputs (including initial conditions) are made
   // in Driver.Initialize(). Add wall clock timer to Driver if necessary.
 
-  Driver* pdriver = new Driver(pinput, pmesh, wtlim, &timer);
   ChangeRunDir(run_dir);
+  Driver* pdriver = new Driver(pinput, pmesh, wtlim, &timer);
   Outputs* pout = new Outputs(pinput, pmesh);
 
   //--- Step 7. --------------------------------------------------------------------------
