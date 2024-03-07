@@ -402,8 +402,10 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdriver, int stage) {
               aka_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
               akb_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
 
-              ka = ka + k[dir]*aka_.h_view(dir,nmode);
-              kb = kb + k[dir]*akb_.h_view(dir,nmode);
+              // ka = ka + k[dir]*aka_.h_view(dir,nmode);
+              // kb = kb + k[dir]*akb_.h_view(dir,nmode);
+              ka = ka + k[dir]*akb_.h_view(dir,nmode);
+              kb = kb + k[dir]*aka_.h_view(dir,nmode);
             }
 
             // Now decompose into solenoidal/compressive modes
