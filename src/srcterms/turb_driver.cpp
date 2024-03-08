@@ -611,9 +611,9 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
 
 #if MPI_PARALLEL_ENABLED
-  m[0] = t0; m[1] = t1;
-  MPI_Allreduce(m, gm, 2, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-  t0 = gm[0]; t1 = gm[1];
+  m[0] = t0; m[1] = t1; m[2] = totvol;
+  MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+  t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
 #endif
 
   t0 = std::max(t0, 1.0e-20);
@@ -675,14 +675,16 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
     u0(m,IM1,k,j,i) += den*a1*bdt;
     u0(m,IM2,k,j,i) += den*a2*bdt;
     u0(m,IM3,k,j,i) += den*a3*bdt;
-    u0(m,IEN,k,j,i) += Fv*den*bdt;
+    u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+    // u0(m,IEN,k,j,i) += Fv*den*bdt;
 
     if (flag_twofl) {
       den = u0_(m,IDN,k,j,i);
       u0_(m,IM1,k,j,i) += den*a1*bdt;
       u0_(m,IM2,k,j,i) += den*a2*bdt;
       u0_(m,IM3,k,j,i) += den*a3*bdt;
-      u0_(m,IEN,k,j,i) += Fv*den*bdt;
+      u0_(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+      // u0_(m,IEN,k,j,i) += Fv*den*bdt;
     }
   });
 
