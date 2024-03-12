@@ -39,7 +39,7 @@ class TurbulenceDriver {
   Real expo, exp_prl, exp_prp;
   int driving_type;
   Real sol_fraction; // To store fraction of energy in solenoidal modes
-  Real dt_turb_update;
+  Real dt_turb_update,dt_turb_thresh;
   // Real t_last_update;
   int n_turb_updates_yet;
 

@@ -8,35 +8,35 @@ basename  = Turb       # problem ID: basename of output filenames
 
 <mesh>
 nghost    = 3         # Number of ghost cells
-nx1       = 256        # Number of zones in X1-direction
+nx1       = 128        # Number of zones in X1-direction
 x1min     = -0.5      # minimum value of X1
 x1max     = 0.5       # maximum value of X1
 ix1_bc    = periodic  # Inner-X1 boundary condition flag
 ox1_bc    = periodic  # Outer-X1 boundary condition flag
 
-nx2       = 256        # Number of zones in X2-direction
+nx2       = 128        # Number of zones in X2-direction
 x2min     = -0.5      # minimum value of X2
 x2max     = 0.5       # maximum value of X2
 ix2_bc    = periodic  # Inner-X2 boundary condition flag
 ox2_bc    = periodic  # Outer-X2 boundary condition flag
 
-nx3       = 256        # Number of zones in X3-direction
+nx3       = 128        # Number of zones in X3-direction
 x3min     = -0.5      # minimum value of X3
 x3max     = 0.5       # maximum value of X3
 ix3_bc    = periodic  # Inner-X3 boundary condition flag
 ox3_bc    = periodic  # Outer-X3 boundary condition flag
 
 <meshblock>
-nx1       = 256        # Number of cells in each MeshBlock, X1-dir
-nx2       = 256        # Number of cells in each MeshBlock, X2-dir
-nx3       = 256        # Number of cells in each MeshBlock, X3-dir
+nx1       = 128        # Number of cells in each MeshBlock, X1-dir
+nx2       = 128        # Number of cells in each MeshBlock, X2-dir
+nx3       = 128        # Number of cells in each MeshBlock, X3-dir
 
 <time>
 evolution  = dynamic  # dynamic/kinematic/static
 integrator = rk2      # time integration algorithm
 cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
 # nlim       = 2000      # cycle limit
-tlim       = 3.0     # time limit
+tlim       = 10.0     # time limit
 ndiag      = 1       # cycles between diagostic output
 
 <hydro>
@@ -65,12 +65,17 @@ mu          = 0.6000317               # mean molecular weight
 
 <turb_driving>
 type = hydro
-tcorr = 0.08          # ~ L / 2 pi urms 
-dedt  = 1.0           # ~ urms^3 / 2 L
+tcorr = 0.1          # ~ L / 2 pi urms 
+dedt  = 0.5          # ~ urms^3 / 2 L
 nlow = 1
 nhigh = 3
-dt_turb_update = 0.00001
-sol_fraction = 0.0
+kpeak = 6.283185307179586 # (2*Pi/L)
+driving_type = 0 # 0 for 3D isotropic, 1 for xy plane
+spect_form = 1   # 1 for parabola, 2 for power-law
+dt_turb_update = 0.001
+dt_turb_thresh = 1e-6
+sol_fraction = 1.0
+
 
 
 <problem>
@@ -111,18 +116,18 @@ dcycle      = 1         # cycle increment between outputs
 
 <output3>
 file_type   = rst        # restart data dump
-dt_wall     = 3500       # restart dump time in seconds in wall_clock time
+dt_wall     = 200       # restart dump time in seconds in wall_clock time
 dcycle      = 200000     # cycle increment between outputs
 
 <output4>
-file_type   = bin        # restart data dump
-# dt          = 0.1       # cycle increment between outputs
-dcycle = 100
+file_type   = bin        # hydro data dump
+dt          = 0.1       # cycle increment between outputs
+# dcycle = 100
 variable   = hydro_w  # variables to be output
 
 
 <output5>
-file_type   = bin        # restart data dump
-# dt          = 0.1       # cycle increment between outputs
-dcycle = 100
+file_type   = bin        # force data dump
+dt          = 0.1       # cycle increment between outputs
+# dcycle = 100
 variable   = turb_force  # variables to be output

@@ -7,61 +7,45 @@ problem   = turbulence
 basename  = Turb       # problem ID: basename of output filenames
 
 <mesh>
-nghost    = 3         # Number of ghost cells
-nx1       = 128        # Number of zones in X1-direction
+nghost    = 2         # Number of ghost cells
+nx1       = 64        # Number of zones in X1-direction
 x1min     = -0.5      # minimum value of X1
 x1max     = 0.5       # maximum value of X1
 ix1_bc    = periodic  # Inner-X1 boundary condition flag
 ox1_bc    = periodic  # Outer-X1 boundary condition flag
 
-nx2       = 128        # Number of zones in X2-direction
+nx2       = 64        # Number of zones in X2-direction
 x2min     = -0.5      # minimum value of X2
 x2max     = 0.5       # maximum value of X2
 ix2_bc    = periodic  # Inner-X2 boundary condition flag
 ox2_bc    = periodic  # Outer-X2 boundary condition flag
 
-nx3       = 128        # Number of zones in X3-direction
+nx3       = 64        # Number of zones in X3-direction
 x3min     = -0.5      # minimum value of X3
 x3max     = 0.5       # maximum value of X3
 ix3_bc    = periodic  # Inner-X3 boundary condition flag
 ox3_bc    = periodic  # Outer-X3 boundary condition flag
 
 <meshblock>
-nx1       = 128        # Number of cells in each MeshBlock, X1-dir
-nx2       = 128        # Number of cells in each MeshBlock, X2-dir
-nx3       = 128        # Number of cells in each MeshBlock, X3-dir
+nx1       = 64        # Number of cells in each MeshBlock, X1-dir
+nx2       = 64        # Number of cells in each MeshBlock, X2-dir
+nx3       = 64        # Number of cells in each MeshBlock, X3-dir
 
 <time>
 evolution  = dynamic  # dynamic/kinematic/static
 integrator = rk2      # time integration algorithm
 cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
-# nlim       = 2000      # cycle limit
+nlim       = -1       # cycle limit
 tlim       = 10.0     # time limit
-ndiag      = 1       # cycles between diagostic output
+ndiag      = 1        # cycles between diagostic output
 
 <hydro>
 eos         = ideal   # EOS type
-reconstruct = plm    # spatial reconstruction method
+reconstruct = plm     # spatial reconstruction method
 rsolver     = hllc    # Riemann-solver to be used
-gamma       = 1.66666666667   # gamma = C_p/C_v
-nscalars    = 0       # number of passive scalars in hydro
-ism_cooling = false   # turn on ism cooling
-hrate       = 0.      # ism heating rate
-conductivity = 0.0  # isotropic thermal conductivity, 9.68e4 in cgs
-fofc       = true       # first-order flux correction
+gamma       = 1.4   # gamma = C_p/C_v
 
-dfloor      = 1e-6    # density floor
-pfloor      = 1e-8    # pressure floor
-tfloor      = 2.28e-3    # temperature floor in code units, = 10^1.2 K, scales with v0_cgs**2 - for 1.0 kpc and 100 Myr
-
-# for gravity
-const_accel       = false
-
-<units>
-length_cgs  = 3.0856775809623245e+21 # kpc
-mass_cgs    = 3.036951775493658e+39  # number density 0.1 cm^-3 when box size is 1 kpc
-time_cgs    = 3.15576e+15            # 100 Myr
-mu          = 0.6000317               # mean molecular weight
+<problem>
 
 <turb_driving>
 type = hydro
@@ -73,60 +57,20 @@ kpeak = 6.283185307179586 # (2*Pi/L)
 driving_type = 0 # 0 for 3D isotropic, 1 for xy plane
 spect_form = 1   # 1 for parabola, 2 for power-law
 dt_turb_update = 0.001
+dt_turb_thresh = 1e-6
 sol_fraction = 1.0
 
-
-
-<problem>
-temp        = 1e6          # initial temperature in Kelvin
-temp_cold   = 15848.93192  # temperature of cold gas, 10^4.2K
-temp_hot    = 316227.76601 # temperature of hot gas, 1e5.5K
-use_temp_ceiling = true    # switch on use of a ceiling for temperature
-temp_ceiling  = 1e8        # value of temperature ceiling
-n0          = 0.08         # initial density of ambient gas in particles per cc
-hc_ratio    = 1.00         # ratio between inital heating and cooling rate
-hrate       = 0.0          # density dependent heating rate due to EUV
-cool_subc   = false         # turn on cooling with subcycling
-cool_subfac = 1.0          # ratio between cooling time and dt used for time stepping
-user_srcs   = false         # turn on user source terms
-ndiag       = 50           # diagnostic information
-user_hist   = false         # user history output
-user_dt     = true         # use user-defined time-step function (in this case it accounts for turbulence forcing updates)
-use_dens_ceiling_cool = true # switch on using density ceiling for the cooling function
-n0_ceiling_cool = 100.0    # value of n0 in particles per cc, above which we set cooling to zero
-seed_perturb = 280496      # random number seed for density fluctuations
-sigma_perturb = 0.00       # amplitude of initial relative density fluctuations
-use_equ_heating = true     # switch on/off equilibrium heating, which balances the radial cooling rate at every few cycles
-equ_heat_cycle  = 1        # equilibrium heating rate updated every ncycles
-equ_thot_only  = true     # Equilibrium heating will only balance gas above threshold temperature in Kelvin 
-heat_weight    = 1         # 1 for density-weighted heating, 0 for volume heating
-use_equ_heat_ceiling = true# Ceiling on maximum heating rate due to equilibrium heating
-equ_ceiling_factor = 1000.0# Ratio between maximum equlibrium heating rate and initial cooling rate
-const_ratio_equ_heating = false # Sets equ_heating to cooling*(1-hc_ratio) after each update
-
 <output1>
-file_type   = hst        # history data dump
-data_format = %12.15e     # Optional data format string
-dcycle      = 1          # cycle increment between outputs
+file_type = hst
+dt        = 0.01
 
 <output2>
-file_type   = log        # diagnostic data
-dcycle      = 1         # cycle increment between outputs
+file_type  = vtk         # legacy VTK output
+variable   = hydro_w     # variables to be output
+dt         = 0.1         # time increment between outputs
 
-<output3>
-file_type   = rst        # restart data dump
-dt_wall     = 3500       # restart dump time in seconds in wall_clock time
-dcycle      = 200000     # cycle increment between outputs
+#<output3>
+#file_type  = vtk         # legacy VTK output
+#variable   = turb_force  # variables to be output
+#dt         = 0.1         # time increment between outputs
 
-<output4>
-file_type   = bin        # hydro data dump
-dt          = 0.1       # cycle increment between outputs
-# dcycle = 100
-variable   = hydro_w  # variables to be output
-
-
-<output5>
-file_type   = bin        # force data dump
-dt          = 0.1       # cycle increment between outputs
-# dcycle = 100
-variable   = turb_force  # variables to be output

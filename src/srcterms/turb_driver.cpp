@@ -68,11 +68,12 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   tcorr = pin->GetOrAddReal("turb_driving", "tcorr", 0.0);
   // update time for the turbulence driver
   dt_turb_update=pin->GetOrAddReal("turb_driving","dt_turb_update",0.01);
+  dt_turb_thresh=pin->GetOrAddReal("turb_driving","dt_turb_thresh",1e-6); //We'll match the code time-step within this value of dt_turb_update steps
   sol_fraction=pin->GetOrAddReal("turb_driving","sol_fraction",1.0); // To store fraction of energy in solenoidal modes
 
   if (global_variable::my_rank == 0){
     std::cout << "Initialising turbulence driving module" << std::endl << 
-    " dedt = " << dedt << "tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
+    " dedt = " << dedt << " tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
   } 
   n_turb_updates_yet = 0;
 

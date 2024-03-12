@@ -372,15 +372,16 @@ void UserTimeStep(Mesh *pm){
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &dtnew_loc, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
 #endif 
+  pm->pgen->dtnew = dtnew_loc;
   // if (global_variable::my_rank == 0) std::cout << "dtnew user " << dtnew_loc << std::endl;
-  Real current_time = pm->time;
-  Real dt_turb_update = pti_turb.dt_turb_update;
+  // Real current_time = pm->time;
+  // Real dt_turb_update = pti_turb.dt_turb_update;
 
-  int n_turb_updates_yet = (int)(current_time/dt_turb_update);
-  Real next_update_time = dt_turb_update*((Real)(n_turb_updates_yet+1));
-  Real dtnew_turb = fmax(1e-6,fmin(dt_turb_update, next_update_time-current_time));
-  dtnew_loc  = fmax(1e-8, dtnew_loc);
-  pm->pgen->dtnew = fmin(dtnew_loc,dtnew_turb);
+  // int n_turb_updates_yet = (int)(current_time/dt_turb_update);
+  // Real next_update_time = dt_turb_update*((Real)(n_turb_updates_yet+1));
+  // Real dtnew_turb = fmax(1e-6,fmin(dt_turb_update, next_update_time-current_time));
+  // dtnew_loc  = fmax(1e-8, dtnew_loc);
+  // pm->pgen->dtnew = fmin(dtnew_loc,dtnew_turb);
   // This ensures that the turbulent acceleration is updated almost exactly after each dt_turb_update
 
   return;
