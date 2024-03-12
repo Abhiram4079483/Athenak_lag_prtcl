@@ -32,8 +32,9 @@ class TurbulenceDriver {
   DvceArray3D<Real> xcos, xsin, ycos, ysin, zcos, zsin;
 
   // parameters of driving
-  int nlow, nhigh;
+  int nlow, nhigh, spect_form;
   int mode_count;
+  Real kpeak; 
   Real tcorr, dedt;
   Real expo, exp_prl, exp_prp;
   int driving_type;
