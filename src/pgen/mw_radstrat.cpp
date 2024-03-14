@@ -1291,21 +1291,18 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       if(temp>T_ceiling_) {
         eint_ceiling = T_ceiling_ * dens/gm1;
         deint = eint_ceiling - eint;
-        // Now update internal energy
-        u0(m,IEN,k,j,i) = eint + beta * deint;
-        sum ++; 
       }
     } else {
       temp = w0(m,ITM,k,j,i);
       eint = w0(m,ITM,k,j,i)*dens/gm1;
       if(temp>T_ceiling_) {
         dTemp = T_ceiling_ - temp;
-        temp = temp + beta * dTemp;
-        eint = temp * dens/gm1;
-        // Now update internal energy
-        u0(m,IEN,k,j,i) = eint; 
       }
     }
+    deint = dTemp*dens/gm1;
+    // Now update internal energy
+    u0(m,IEN,k,j,i) = u0(m,IEN,k,j,i) + beta * deint;
+    sum ++; 
   }, Kokkos::Sum<int>(nceiling_count));
   // Can print a statement here if temperature ceiling is applied
   #if MPI_PARALLEL_ENABLED
