@@ -695,15 +695,15 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     // pturb->InitializeModes(1);
     // pturb->AddForcing(1);
     // delete pturb;
-    for (auto it = pin->block.begin(); it != pin->block.end(); ++it) {
-      if (it->block_name.compare(0, 9, "turb_init") == 0) {
-        TurbulenceInit *pturb;
-        pturb = new TurbulenceInit(it->block_name,pmbp, pin);
-        pturb->InitializeModes(1);
-        pturb->AddForcing(1);
-        delete pturb;
-      }
-    }
+    // for (auto it = pin->block.begin(); it != pin->block.end(); ++it) {
+    //   if (it->block_name.compare(0, 9, "turb_init") == 0) {
+    //     TurbulenceInit *pturb;
+    //     pturb = new TurbulenceInit(it->block_name,pmbp, pin);
+    //     pturb->InitializeModes(1);
+    //     pturb->AddForcing(1);
+    //     delete pturb;
+    //   }
+    // }
   }
 
   return;
