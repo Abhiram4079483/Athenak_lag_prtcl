@@ -71,6 +71,14 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   dt_turb_thresh=pin->GetOrAddReal("turb_driving","dt_turb_thresh",1e-6); //We'll match the code time-step within this value of dt_turb_update steps
   sol_fraction=pin->GetOrAddReal("turb_driving","sol_fraction",1.0); // To store fraction of energy in solenoidal modes
 
+  // decaying/constant energy injection - 1 for decaying, 2 continuously driven
+  turb_flag = pin->GetOrAddInteger("turb_driving", "turb_flag", 2);
+  if(turb_flag ==1) {
+    tdriv_duration = pin->GetOrAddReal("turb_driving", "tdriv_duration", tcorr); // If not specified, drive for one correlation time
+  }
+  else {
+    tdriv_duration = static_cast<Real>(std::numeric_limits<float>::max()); // For constantly stirred turbulence, set this to float max
+  }
   if (global_variable::my_rank == 0){
     std::cout << "Initialising turbulence driving module" << std::endl << 
     " dedt = " << dedt << " tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
@@ -344,160 +352,164 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
 
   // Now compute new force using new random amplitudes and phases
   // no need to evolve force_new if dt_turb_update hasn't passed since the last update
-  for(int i_turb_update = n_turb_updates_yet; i_turb_update < n_turb_updates_reqd; i_turb_update++){
-    if (global_variable::my_rank == 0) std::cout << "i_turb_update = " << i_turb_update << std::endl;
 
-    auto force_tmp2_ = force_tmp2;
-    int &nmb = pmy_pack->nmb_thispack;
+  if ((current_time < tdriv_duration) || turb_flag != 1){ // Update the forcing only if the driving is continuous or t<tdriv_duration
+
+    for(int i_turb_update = n_turb_updates_yet; i_turb_update < n_turb_updates_reqd; i_turb_update++){
+      if (global_variable::my_rank == 0) std::cout << "i_turb_update = " << i_turb_update << std::endl;
+
+      auto force_tmp2_ = force_tmp2;
+      int &nmb = pmy_pack->nmb_thispack;
 
 
-    // Zero out new force array
-    par_for("force_init", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
-    KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
-      force_tmp2_(m,n,k,j,i) = 0.0;
-    });
+      // Zero out new force array
+      par_for("force_init", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
+        force_tmp2_(m,n,k,j,i) = 0.0;
+      });
 
-    // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;
+      // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;
 
-    int no_dir=3;
-    int nmode = 0;
-    int nkx, nky, nkz, nsqr;
+      int no_dir=3;
+      int nmode = 0;
+      int nkx, nky, nkz, nsqr;
 
-    for (nkx = 0; nkx <= nhigh; nkx++) {
-      for (nky = 0; nky <= nhigh; nky++) {
-        for (nkz = 0; nkz <= nhigh; nkz++) {
-          if (nkx == 0 && nky == 0 && nkz == 0) continue;
-          norm = 0.0;
-          nsqr = 0.0;
-          bool flag_prl = true;
-          if (driving_type == 0) {
-            nsqr = SQR(nkx) + SQR(nky) + SQR(nkz);
-          } else if (driving_type == 1) {
-            nsqr = SQR(nkx) + SQR(nky);
-            Real nprlsqr = SQR(nkz);
-            if (nprlsqr >= nlow_sqr && nprlsqr <= nhigh_sqr) {
-              flag_prl = true;
-            } else {
-              flag_prl = false;
-            }
-          }
-          if (nsqr >= nlow_sqr && nsqr <= nhigh_sqr && flag_prl) {
-            kx = dkx*nkx;
-            ky = dky*nky;
-            kz = dkz*nkz;
-
-            Real k[3] = {kx, ky, kz};
-            
-
-            // Generate Fourier amplitudes
-
+      for (nkx = 0; nkx <= nhigh; nkx++) {
+        for (nky = 0; nky <= nhigh; nky++) {
+          for (nkz = 0; nkz <= nhigh; nkz++) {
+            if (nkx == 0 && nky == 0 && nkz == 0) continue;
+            norm = 0.0;
+            nsqr = 0.0;
+            bool flag_prl = true;
             if (driving_type == 0) {
-            
-            kiso = sqrt(SQR(kx) + SQR(ky) + SQR(kz));
-            if (kiso > 1e-16) {
-              if(spect_form==2) norm = 1.0/pow(kiso,(ex+2.0)/2.0); // power-law driving
-              else if (spect_form==1)  
-              {
-                norm = fabs(parab_prefact*pow(kiso-k_peak,2.0)+1.0);// parabola in k-space
-                norm = pow(norm,0.5) * pow(k_peak/kiso, ((int)no_dir-1)/2.);
-              }
-              else {
-              norm = 0.0;
-              }
-            } else {
-              norm = 0.0;
-            }
+              nsqr = SQR(nkx) + SQR(nky) + SQR(nkz);
             } else if (driving_type == 1) {
-              no_dir = 2;
-              kprl = sqrt(SQR(kx));
-              kprp = sqrt(SQR(ky) + SQR(kz));
-              if (kprl > 1e-16 && kprp > 1e-16) {
-                if(spect_form==2) norm = 1.0/pow(kprp,(ex_prp+1.0)/2.0)/pow(kprl,ex_prl/2.0);
+              nsqr = SQR(nkx) + SQR(nky);
+              Real nprlsqr = SQR(nkz);
+              if (nprlsqr >= nlow_sqr && nprlsqr <= nhigh_sqr) {
+                flag_prl = true;
+              } else {
+                flag_prl = false;
+              }
+            }
+            if (nsqr >= nlow_sqr && nsqr <= nhigh_sqr && flag_prl) {
+              kx = dkx*nkx;
+              ky = dky*nky;
+              kz = dkz*nkz;
 
+              Real k[3] = {kx, ky, kz};
+              
+
+              // Generate Fourier amplitudes
+
+              if (driving_type == 0) {
+              
+              kiso = sqrt(SQR(kx) + SQR(ky) + SQR(kz));
+              if (kiso > 1e-16) {
+                if(spect_form==2) norm = 1.0/pow(kiso,(ex+2.0)/2.0); // power-law driving
                 else if (spect_form==1)  
                 {
-                  norm = fabs(parab_prefact*pow(kprp-k_peak,2.0)+1.0);// parabola in kperp-space
-                  norm = pow(norm,0.5) * pow(k_peak/kprp, ((int)no_dir-1)/2.);
+                  norm = fabs(parab_prefact*pow(kiso-k_peak,2.0)+1.0);// parabola in k-space
+                  norm = pow(norm,0.5) * pow(k_peak/kiso, ((int)no_dir-1)/2.);
+                }
+                else {
+                norm = 0.0;
                 }
               } else {
                 norm = 0.0;
               }
-            }
-            Real ka = 0.0;
-            Real kb = 0.0;
+              } else if (driving_type == 1) {
+                no_dir = 2;
+                kprl = sqrt(SQR(kx));
+                kprp = sqrt(SQR(ky) + SQR(kz));
+                if (kprl > 1e-16 && kprp > 1e-16) {
+                  if(spect_form==2) norm = 1.0/pow(kprp,(ex_prp+1.0)/2.0)/pow(kprl,ex_prl/2.0);
 
-            for (int dir = 0; dir < no_dir; dir ++){
-              aka_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
-              akb_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
-
-              // ka = ka + k[dir]*aka_.h_view(dir,nmode);
-              // kb = kb + k[dir]*akb_.h_view(dir,nmode);
-              ka = ka + k[dir]*akb_.h_view(dir,nmode);
-              kb = kb + k[dir]*aka_.h_view(dir,nmode);
-            }
-
-            // Now decompose into solenoidal/compressive modes
-            if(norm > 0.){
-              for (int dir = 0; dir < no_dir; dir ++){
-                Real diva = k[dir]*ka/SQR(kiso);
-                Real divb = k[dir]*kb/SQR(kiso);
-
-                Real curla = aka_.h_view(dir,nmode) - divb;
-                Real curlb = akb_.h_view(dir,nmode) - diva;
-                aka_.h_view(dir,nmode) = sol_fraction*curla+(1.0-sol_fraction)*divb;
-                akb_.h_view(dir,nmode) = sol_fraction*curlb+(1.0-sol_fraction)*diva;
+                  else if (spect_form==1)  
+                  {
+                    norm = fabs(parab_prefact*pow(kprp-k_peak,2.0)+1.0);// parabola in kperp-space
+                    norm = pow(norm,0.5) * pow(k_peak/kprp, ((int)no_dir-1)/2.);
+                  }
+                } else {
+                  norm = 0.0;
+                }
               }
+              Real ka = 0.0;
+              Real kb = 0.0;
+
+              for (int dir = 0; dir < no_dir; dir ++){
+                aka_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
+                akb_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
+
+                // ka = ka + k[dir]*aka_.h_view(dir,nmode);
+                // kb = kb + k[dir]*akb_.h_view(dir,nmode);
+                ka = ka + k[dir]*akb_.h_view(dir,nmode);
+                kb = kb + k[dir]*aka_.h_view(dir,nmode);
+              }
+
+              // Now decompose into solenoidal/compressive modes
+              if(norm > 0.){
+                for (int dir = 0; dir < no_dir; dir ++){
+                  Real diva = k[dir]*ka/SQR(kiso);
+                  Real divb = k[dir]*kb/SQR(kiso);
+
+                  Real curla = aka_.h_view(dir,nmode) - divb;
+                  Real curlb = akb_.h_view(dir,nmode) - diva;
+                  aka_.h_view(dir,nmode) = sol_fraction*curla+(1.0-sol_fraction)*divb;
+                  akb_.h_view(dir,nmode) = sol_fraction*curlb+(1.0-sol_fraction)*diva;
+                }
+              }
+              
+              nmode++;
             }
-            
-            nmode++;
           }
         }
       }
-    }
-    // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on host" << std::endl;
+      // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on host" << std::endl;
 
-    aka_.template modify<HostMemSpace>();
-    aka_.template sync<DevExeSpace>();
-    akb_.template modify<HostMemSpace>();
-    akb_.template sync<DevExeSpace>();
+      aka_.template modify<HostMemSpace>();
+      aka_.template sync<DevExeSpace>();
+      akb_.template modify<HostMemSpace>();
+      akb_.template sync<DevExeSpace>();
 
-    // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on device" << std::endl;
-    auto xcos_ = xcos;
-    auto xsin_ = xsin;
-    auto ycos_ = ycos;
-    auto ysin_ = ysin;
-    auto zcos_ = zcos;
-    auto zsin_ = zsin;
+      // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on device" << std::endl;
+      auto xcos_ = xcos;
+      auto xsin_ = xsin;
+      auto ycos_ = ycos;
+      auto ysin_ = ysin;
+      auto zcos_ = zcos;
+      auto zsin_ = zsin;
 
-    for (int n=0; n<mode_count_; n++) {
-      par_for("force_compute", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        Real forc_real = ( xcos_(m,n,i)*ycos_(m,n,j) - xsin_(m,n,i)*ysin_(m,n,j) ) * zcos_(m,n,k) -
-                    ( xsin_(m,n,i)*ycos_(m,n,j) + xcos_(m,n,i)*ysin_(m,n,j) ) * zsin_(m,n,k);
-        Real forc_imag = ( ycos_(m,n,j)*zsin_(m,n,k) + ysin_(m,n,j)*zcos_(m,n,k) ) * xcos_(m,n,i) +
-                    ( ycos_(m,n,j)*zcos_(m,n,k) - ysin_(m,n,j)*zsin_(m,n,k) ) * xsin_(m,n,i);
-        for (int dir = 0; dir < no_dir; dir ++){
-          force_tmp2_(m,dir,k,j,i) += aka_.d_view(dir,n)*forc_real - akb_.d_view(dir,n)*forc_imag;
-        } 
+      for (int n=0; n<mode_count_; n++) {
+        par_for("force_compute", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          Real forc_real = ( xcos_(m,n,i)*ycos_(m,n,j) - xsin_(m,n,i)*ysin_(m,n,j) ) * zcos_(m,n,k) -
+                      ( xsin_(m,n,i)*ycos_(m,n,j) + xcos_(m,n,i)*ysin_(m,n,j) ) * zsin_(m,n,k);
+          Real forc_imag = ( ycos_(m,n,j)*zsin_(m,n,k) + ysin_(m,n,j)*zcos_(m,n,k) ) * xcos_(m,n,i) +
+                      ( ycos_(m,n,j)*zcos_(m,n,k) - ysin_(m,n,j)*zsin_(m,n,k) ) * xsin_(m,n,i);
+          for (int dir = 0; dir < no_dir; dir ++){
+            force_tmp2_(m,dir,k,j,i) += aka_.d_view(dir,n)*forc_real - akb_.d_view(dir,n)*forc_imag;
+          } 
+        });
+      }
+      // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ computed." << std::endl;
+      // Let's skip the momentum subtraction during restarts -- or alternatively move this to add force
+      Real fcorr, gcorr;
+      if ((tcorr <= 1e-6) || (i_turb_update==0)) {  // use whitenoise
+        fcorr = 0.0;
+        gcorr = 1.0;
+      } else {
+        fcorr = std::exp(-dt_turb_update/tcorr);
+        gcorr = std::sqrt(1.0 - fcorr*fcorr);
+      }
+      // update force if number of required steps is greater than 1
+      auto force_tmp1_ = force_tmp1;
+      par_for("OU_process", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
+        force_tmp1_(m,n,k,j,i) = fcorr*force_tmp1_(m,n,k,j,i) + gcorr*force_tmp2_(m,n,k,j,i);
       });
-    }
-    // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ computed." << std::endl;
-    // Let's skip the momentum subtraction during restarts -- or alternatively move this to add force
-    Real fcorr, gcorr;
-    if ((tcorr <= 1e-6) || (i_turb_update==0)) {  // use whitenoise
-      fcorr = 0.0;
-      gcorr = 1.0;
-    } else {
-      fcorr = std::exp(-dt_turb_update/tcorr);
-      gcorr = std::sqrt(1.0 - fcorr*fcorr);
-    }
-    // update force if number of required steps is greater than 1
-    auto force_tmp1_ = force_tmp1;
-    par_for("OU_process", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
-    KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
-      force_tmp1_(m,n,k,j,i) = fcorr*force_tmp1_(m,n,k,j,i) + gcorr*force_tmp2_(m,n,k,j,i);
-    });
-  } // end of for loop over i_turb_update
+    } // end of for loop over i_turb_update
+  }
   n_turb_updates_yet = n_turb_updates_reqd;
   return TaskStatus::complete;
 }
@@ -567,264 +579,22 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   // momentum subtraction directly on the force array
 
   // if (global_variable::my_rank == 0) std::cout << " norm_factor = " << norm_factor << std::endl;
-  par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
-    force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
-    force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
-  });
 
-  Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-  Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-  KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1,
-                                Real &sum_t2, Real &sum_t3) {
-    // compute n,k,j,i indices of thread
-    int m = (idx)/nkji;
-    int k = (idx - m*nkji)/nji;
-    int j = (idx - m*nkji - k*nji)/nx1;
-    int i = (idx - m*nkji - k*nji - j*nx1) + is;
-    k += ks;
-    j += js;
-    Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-    Real den = u0(m,IDN,k,j,i);
-    if (flag_twofl) {
-      den += u0_(m,IDN,k,j,i);
-    }
-    sum_t0 += den*vol;
-    sum_t1 += den*force_(m,0,k,j,i)*vol;
-    sum_t2 += den*force_(m,1,k,j,i)*vol;
-    sum_t3 += den*force_(m,2,k,j,i)*vol;
-  }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
-    Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
+  if ((current_time < tdriv_duration) || turb_flag != 1)
+  { 
+    // Update the forcing and add momentum and energy only if the driving is continuous or t < tdriv_duration
 
-
-#if MPI_PARALLEL_ENABLED
-  Real m[4], gm[4];
-  m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
-  MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-  t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
-#endif
-
-  par_for("force_remove_net_mom", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    force_(m,0,k,j,i) -= t1/t0;
-    force_(m,1,k,j,i) -= t2/t0;
-    force_(m,2,k,j,i) -= t3/t0;
-  });
-
-  t0 = 0.0;
-  t1 = 0.0;
-  Real totvol=0.0;
-  Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-  KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
-    // compute n,k,j,i indices of thread
-    int m = (idx)/nkji;
-    int k = (idx - m*nkji)/nji;
-    int j = (idx - m*nkji - k*nji)/nx1;
-    int i = (idx - m*nkji - k*nji - j*nx1) + is;
-    k += ks;
-    j += js;
-    Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-
-    Real den  = u0(m,IDN,k,j,i);
-    Real mom1 = u0(m,IM1,k,j,i);
-    Real mom2 = u0(m,IM2,k,j,i);
-    Real mom3 = u0(m,IM3,k,j,i);
-    if (flag_twofl) {
-      den  += u0_(m,IDN,k,j,i);
-      mom1 += u0_(m,IM1,k,j,i);
-      mom2 += u0_(m,IM2,k,j,i);
-      mom3 += u0_(m,IM3,k,j,i);
-    }
-    Real a1 = force_(m,0,k,j,i);
-    Real a2 = force_(m,1,k,j,i);
-    Real a3 = force_(m,2,k,j,i);
-
-    sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*bdt*vol;
-    sum_t1 += (mom1*a1+mom2*a2+mom3*a3)*vol;
-    totvol_ += vol;
-  }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
-
-#if MPI_PARALLEL_ENABLED
-  m[0] = t0; m[1] = t1; m[2] = totvol;
-  MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-  t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
-#endif
-
-  t0 = std::max(t0, 1.0e-20);
-  
-  if(fabs(t1)<1e-20){
-    if(t1>=0) t1=1e-20;
-    else t1=-1e-20;
-  } 
-  // t1 = std::max(t1, 1.0e-20);
-
-  Real m0 = t0;
-  Real m1 = t1;
-  // Real m0 = t0, m1 = t1;
-  // Real dvol = 1.0/(gnx1*gnx2*gnx3);
-  // m0 = 0.5*m0*dvol*bdt;
-  // m1 = m1*dvol;
-
-  Real s;
-  if (m1 >= 0) {
-    s = -m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
-  } else {
-    s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
-  }
-  // s = dedt*totvol/m1;
-  // if (m0 == 0.0) s = 1.0;
-  if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
-
-  // if (global_variable::my_rank == 0){
-  //   std::cout << " f.v original = " << t1 << ", m0 = " 
-  //   << m0 << ", scaling_factor = " << s << std::endl <<
-  //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
-  //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
-  // }
-  if (scale_forcing){
-    par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      force_(m,0,k,j,i) *= s;
-      force_(m,1,k,j,i) *= s;
-      force_(m,2,k,j,i) *= s;
+      force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
+      force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
+      force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
     });
-  } 
 
-  par_for("push",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-  KOKKOS_LAMBDA(int m, int k, int j, int i) {
-    Real a1 = force_(m,0,k,j,i);
-    Real a2 = force_(m,1,k,j,i);
-    Real a3 = force_(m,2,k,j,i);
-
-    Real den = w0(m,IDN,k,j,i);
-    auto &ux = w0(m,IVX,k,j,i);
-    auto &uy = w0(m,IVY,k,j,i);
-    auto &uz = w0(m,IVZ,k,j,i);
-
-    Real Fv = (a1*ux + a2*uy + a3*uz);
-    if (flag_relativistic) {
-      // Compute Lorentz factor
-      Real ut = 1. + ux*ux + uy*uy + uz*uz;
-      ut = sqrt(ut);
-      den /= ut;
-      Fv = (a1*ux + a2*uy + a3*uz)/ut;
-    }
-    u0(m,IM1,k,j,i) += den*a1*bdt;
-    u0(m,IM2,k,j,i) += den*a2*bdt;
-    u0(m,IM3,k,j,i) += den*a3*bdt;
-    u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
-    // u0(m,IEN,k,j,i) += Fv*den*bdt;
-
-    if (flag_twofl) {
-      den = u0_(m,IDN,k,j,i);
-      u0_(m,IM1,k,j,i) += den*a1*bdt;
-      u0_(m,IM2,k,j,i) += den*a2*bdt;
-      u0_(m,IM3,k,j,i) += den*a3*bdt;
-      u0_(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
-      // u0_(m,IEN,k,j,i) += Fv*den*bdt;
-    }
-  });
-
-  // Relativistic case will require a Lorentz transformation
-  if (flag_relativistic) {
-    if (pmy_pack->pmhd != nullptr) {
-      auto &b = *bcc0;
-      auto &eos = peos->eos_data;
-
-      par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        // load single state conserved variables
-        MHDCons1D u;
-        u.d = u0(m,IDN,k,j,i);
-        u.mx = u0(m,IM1,k,j,i);
-        u.my = u0(m,IM2,k,j,i);
-        u.mz = u0(m,IM3,k,j,i);
-        u.e = u0(m,IEN,k,j,i);
-
-        u.bx = 0.5*(b.x1f(m,k,j,i) + b.x1f(m,k,j,i+1));
-        u.by = 0.5*(b.x2f(m,k,j,i) + b.x2f(m,k,j+1,i));
-        u.bz = 0.5*(b.x3f(m,k,j,i) + b.x3f(m,k+1,j,i));
-
-        // Compute (S^i S_i) (eqn C2)
-        Real s2 = SQR(u.mx) + SQR(u.my) + SQR(u.mz);
-        Real b2 = SQR(u.bx) + SQR(u.by) + SQR(u.bz);
-        Real rpar = (u.bx*u.mx + u.by*u.my + u.bz*u.mz)/u.d;
-
-        // call c2p function
-        // (inline function in ideal_c2p_mhd.hpp file)
-        HydPrim1D w;
-        bool dfloor_used = false, efloor_used = false;
-        //bool vceiling_used = false;
-        bool c2p_failure = false;
-        int iter_used = 0;
-        SingleC2P_IdealSRMHD(u, eos, s2, b2, rpar, w, dfloor_used,
-                             efloor_used, c2p_failure, iter_used);
-        // apply velocity ceiling if necessary
-        Real lor = sqrt(1.0 + SQR(w.vx) + SQR(w.vy) + SQR(w.vz));
-        if (lor > eos.gamma_max) {
-          //vceiling_used = true;
-          Real factor = sqrt((SQR(eos.gamma_max) - 1.0) / (SQR(lor) - 1.0));
-          w.vx *= factor;
-          w.vy *= factor;
-          w.vz *= factor;
-        }
-
-        // Temporarily store primitives in conserved state
-        u0(m,IDN,k,j,i) = w.d;
-        u0(m,IM1,k,j,i) = w.vx;
-        u0(m,IM2,k,j,i) = w.vy;
-        u0(m,IM3,k,j,i) = w.vz;
-        u0(m,IEN,k,j,i) = w.e;
-      });
-    } else {
-      auto &eos = peos->eos_data;
-
-      par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        // load single state conserved variables
-        HydCons1D u;
-        u.d = u0(m,IDN,k,j,i);
-        u.mx = u0(m,IM1,k,j,i);
-        u.my = u0(m,IM2,k,j,i);
-        u.mz = u0(m,IM3,k,j,i);
-        u.e = u0(m,IEN,k,j,i);
-
-        // Compute (S^i S_i) (eqn C2)
-        Real s2 = SQR(u.mx) + SQR(u.my) + SQR(u.mz);
-
-        // call c2p function
-        // (inline function in ideal_c2p_mhd.hpp file)
-        HydPrim1D w;
-        bool dfloor_used = false, efloor_used = false;
-        //bool vceiling_used = false;
-        bool c2p_failure = false;
-        int iter_used = 0;
-        SingleC2P_IdealSRHyd(u, eos, s2, w, dfloor_used, efloor_used,
-                             c2p_failure, iter_used);
-        // apply velocity ceiling if necessary
-        Real lor = sqrt(1.0 + SQR(w.vx) + SQR(w.vy) + SQR(w.vz));
-        if (lor > eos.gamma_max) {
-          //vceiling_used = true;
-          Real factor = sqrt((SQR(eos.gamma_max) - 1.0) / (SQR(lor) - 1.0));
-          w.vx *= factor;
-          w.vy *= factor;
-          w.vz *= factor;
-        }
-
-        u0(m,IDN,k,j,i) = w.d;
-        u0(m,IM1,k,j,i) = w.vx;
-        u0(m,IM2,k,j,i) = w.vy;
-        u0(m,IM3,k,j,i) = w.vz;
-        u0(m,IEN,k,j,i) = w.e;
-      });
-    }
-
-    // remove net momentum
     Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-    Kokkos::parallel_reduce("net_mom_3", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &sum_t2,
-                  Real &sum_t3) {
+    Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1,
+                                  Real &sum_t2, Real &sum_t3) {
       // compute n,k,j,i indices of thread
       int m = (idx)/nkji;
       int k = (idx - m*nkji)/nji;
@@ -832,206 +602,395 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
       int i = (idx - m*nkji - k*nji - j*nx1) + is;
       k += ks;
       j += js;
-
-      Real u_t = sqrt(1. + u0(m,IVX,k,j,i)*u0(m,IVX,k,j,i) +
-                           u0(m,IVY,k,j,i)*u0(m,IVY,k,j,i) +
-                           u0(m,IVZ,k,j,i)*u0(m,IVZ,k,j,i));
-
-      Real den = u0(m,IDN,k,j,i)*u_t;
-      Real mom1 = den*u0(m,IVX,k,j,i);
-      Real mom2 = den*u0(m,IVY,k,j,i);
-      Real mom3 = den*u0(m,IVZ,k,j,i);
-
-      sum_t0 += den;
-      sum_t1 += mom1;
-      sum_t2 += mom2;
-      sum_t3 += mom3;
+      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      Real den = u0(m,IDN,k,j,i);
+      if (flag_twofl) {
+        den += u0_(m,IDN,k,j,i);
+      }
+      sum_t0 += den*vol;
+      sum_t1 += den*force_(m,0,k,j,i)*vol;
+      sum_t2 += den*force_(m,1,k,j,i)*vol;
+      sum_t3 += den*force_(m,2,k,j,i)*vol;
     }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
-       Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
+      Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
 
-#if MPI_PARALLEL_ENABLED
+
+  #if MPI_PARALLEL_ENABLED
     Real m[4], gm[4];
     m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
     MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
     t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
-#endif
+  #endif
 
-    // Compute average velocity
-    Real uA_x = t1/t0;
-    Real uA_y = t2/t0;
-    Real uA_z = t3/t0;
+    par_for("force_remove_net_mom", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      force_(m,0,k,j,i) -= t1/t0;
+      force_(m,1,k,j,i) -= t2/t0;
+      force_(m,2,k,j,i) -= t3/t0;
+    });
 
-    Real uA_0 = sqrt(1. + uA_x*uA_x + uA_y*uA_y + uA_z*uA_z);
-    Real betaA = sqrt(uA_x*uA_x + uA_y*uA_y + uA_z*uA_z)/uA_0;
+    t0 = 0.0;
+    t1 = 0.0;
+    Real totvol=0.0;
+    Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
+      // compute n,k,j,i indices of thread
+      int m = (idx)/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is;
+      k += ks;
+      j += js;
+      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-    Real vx = uA_x/uA_0;
-    Real vy = uA_y/uA_0;
-    Real vz = uA_z/uA_0;
+      Real den  = u0(m,IDN,k,j,i);
+      Real mom1 = u0(m,IM1,k,j,i);
+      Real mom2 = u0(m,IM2,k,j,i);
+      Real mom3 = u0(m,IM3,k,j,i);
+      if (flag_twofl) {
+        den  += u0_(m,IDN,k,j,i);
+        mom1 += u0_(m,IM1,k,j,i);
+        mom2 += u0_(m,IM2,k,j,i);
+        mom3 += u0_(m,IM3,k,j,i);
+      }
+      Real a1 = force_(m,0,k,j,i);
+      Real a2 = force_(m,1,k,j,i);
+      Real a3 = force_(m,2,k,j,i);
 
-    // LIMIT temp
+      sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*bdt*vol;
+      sum_t1 += (mom1*a1+mom2*a2+mom3*a3)*vol;
+      totvol_ += vol;
+    }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
 
-    if (pmy_pack->pmhd != nullptr) {
-      auto &b = *bcc0;
-      auto &eos = peos->eos_data;
+  #if MPI_PARALLEL_ENABLED
+    m[0] = t0; m[1] = t1; m[2] = totvol;
+    MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
+  #endif
 
-      par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        u0(m,IEN,k,j,i) = fmin(u0(m,IEN,k,j,i), 40.*u0(m,IDN,k,j,i));
+    t0 = std::max(t0, 1.0e-20);
+    
+    if(fabs(t1)<1e-20){
+      if(t1>=0) t1=1e-20;
+      else t1=-1e-20;
+    } 
+    // t1 = std::max(t1, 1.0e-20);
 
-        // load single state conserved variables
-        MHDPrim1D u;
-        u.d = u0(m,IDN,k,j,i);
-        u.vx = u0(m,IM1,k,j,i);
-        u.vy = u0(m,IM2,k,j,i);
-        u.vz = u0(m,IM3,k,j,i);
-        u.e = u0(m,IEN,k,j,i);
+    Real m0 = t0;
+    Real m1 = t1;
+    // Real m0 = t0, m1 = t1;
+    // Real dvol = 1.0/(gnx1*gnx2*gnx3);
+    // m0 = 0.5*m0*dvol*bdt;
+    // m1 = m1*dvol;
 
-        u.bx = 0.5*(b.x1f(m,k,j,i) + b.x1f(m,k,j,i+1));
-        u.by = 0.5*(b.x2f(m,k,j,i) + b.x2f(m,k,j+1,i));
-        u.bz = 0.5*(b.x3f(m,k,j,i) + b.x3f(m,k+1,j,i));
-
-        HydCons1D u_out;
-        SingleP2C_IdealSRMHD(u, eos.gamma, u_out);
-
-        Real en = u_out.d + u_out.e;
-        Real sx = u_out.mx;
-        Real sy = u_out.my;
-        Real sz = u_out.mz;
-
-        Real dens = u_out.d;
-
-        auto &w = u;
-
-        Real lorentz = sqrt(1. + w.vx*w.vx + w.vy*w.vy + w.vz*w.vz);
-        Real beta = sqrt(w.vx*w.vx + w.vy*w.vy + w.vz*w.vz)/lorentz;
-
-        u0(m,IDN,k,j,i) = dens;  // *uA_0*(1.-beta*betaA);
-
-        // Does not require knowledge of v
-        u0(m,IEN,k,j,i) = uA_0*en - uA_0*(sx*vx + sy*vy + sz*vz);
-        u0(m,IEN,k,j,i) -= u0(m,IDN,k,j,i);
-
-        u0(m,IM1,k,j,i) = sx + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vx;
-        u0(m,IM2,k,j,i) = sy + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vy;
-        u0(m,IM3,k,j,i) = sz + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vz;
-
-        u0(m,IM1,k,j,i) -= uA_0*en*vx;
-        u0(m,IM2,k,j,i) -= uA_0*en*vy;
-        u0(m,IM3,k,j,i) -= uA_0*en*vz;
-      });
+    Real s;
+    if (m1 >= 0) {
+      s = -m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
     } else {
-      auto &eos = peos->eos_data;
-
-      par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        u0(m,IEN,k,j,i) = fmin(u0(m,IEN,k,j,i), 40.*u0(m,IDN,k,j,i));
-
-        // load single state conserved variables
-        HydPrim1D u;
-        u.d = u0(m,IDN,k,j,i);
-        u.vx = u0(m,IM1,k,j,i);
-        u.vy = u0(m,IM2,k,j,i);
-        u.vz = u0(m,IM3,k,j,i);
-        u.e = u0(m,IEN,k,j,i);
-
-        HydCons1D u_out;
-        SingleP2C_IdealSRHyd(u, eos.gamma, u_out);
-
-        Real en = u_out.d + u_out.e;
-        Real sx = u_out.mx;
-        Real sy = u_out.my;
-        Real sz = u_out.mz;
-
-        Real dens = u_out.d;
-
-        auto &w = u;
-
-        Real lorentz = sqrt(1. + w.vx*w.vx + w.vy*w.vy + w.vz*w.vz);
-        Real beta = sqrt(w.vx*w.vx + w.vy*w.vy + w.vz*w.vz)/lorentz;
-
-        u0(m,IDN,k,j,i) = dens;  //*uA_0*(1.-beta*betaA);
-
-        // Does not require knowledge of v
-        u0(m,IEN,k,j,i) = uA_0*en - uA_0*(sx*vx + sy*vy + sz*vz);
-        u0(m,IEN,k,j,i) -= u0(m,IDN,k,j,i);
-        u0(m,IM1,k,j,i) = sx + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vx;
-        u0(m,IM2,k,j,i) = sy + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vy;
-        u0(m,IM3,k,j,i) = sz + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vz;
-        u0(m,IM1,k,j,i) -= uA_0*en*vx;
-        u0(m,IM2,k,j,i) -= uA_0*en*vy;
-        u0(m,IM3,k,j,i) -= uA_0*en*vz;
-      });
+      s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
     }
+    // s = dedt*totvol/m1;
+    // if (m0 == 0.0) s = 1.0;
+    if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
 
-  } 
-//   else {
-//     // remove net momentum
-//     Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-//     Kokkos::parallel_reduce("net_mom_3", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-//     KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &sum_t2,
-//                   Real &sum_t3) {
-//       // compute n,k,j,i indices of thread
-//       int m = (idx)/nkji;
-//       int k = (idx - m*nkji)/nji;
-//       int j = (idx - m*nkji - k*nji)/nx1;
-//       int i = (idx - m*nkji - k*nji - j*nx1) + is;
-//       k += ks;
-//       j += js;
-//       Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+    // if (global_variable::my_rank == 0){
+    //   std::cout << " f.v original = " << t1 << ", m0 = " 
+    //   << m0 << ", scaling_factor = " << s << std::endl <<
+    //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
+    //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
+    // }
+    if (scale_forcing){
+      par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        force_(m,0,k,j,i) *= s;
+        force_(m,1,k,j,i) *= s;
+        force_(m,2,k,j,i) *= s;
+      });
+    } 
 
-//       Real den = u0(m,IDN,k,j,i);
-//       Real mom1 = u0(m,IM1,k,j,i);
-//       Real mom2 = u0(m,IM2,k,j,i);
-//       Real mom3 = u0(m,IM3,k,j,i);
-//       if (flag_twofl) {
-//         den += u0_(m,IDN,k,j,i);
-//         mom1 += u0_(m,IM1,k,j,i);
-//         mom2 += u0_(m,IM2,k,j,i);
-//         mom3 += u0_(m,IM3,k,j,i);
-//       }
+    par_for("push",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      Real a1 = force_(m,0,k,j,i);
+      Real a2 = force_(m,1,k,j,i);
+      Real a3 = force_(m,2,k,j,i);
 
-//       sum_t0 += den*vol;
-//       sum_t1 += mom1*vol;
-//       sum_t2 += mom2*vol;
-//       sum_t3 += mom3*vol;
-//     }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
-//        Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
+      Real den = w0(m,IDN,k,j,i);
+      auto &ux = w0(m,IVX,k,j,i);
+      auto &uy = w0(m,IVY,k,j,i);
+      auto &uz = w0(m,IVZ,k,j,i);
 
-// #if MPI_PARALLEL_ENABLED
-//     Real m[4], gm[4];
-//     m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
-//     MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-//     t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
-// #endif
+      Real Fv = (a1*ux + a2*uy + a3*uz);
+      if (flag_relativistic) {
+        // Compute Lorentz factor
+        Real ut = 1. + ux*ux + uy*uy + uz*uz;
+        ut = sqrt(ut);
+        den /= ut;
+        Fv = (a1*ux + a2*uy + a3*uz)/ut;
+      }
+      u0(m,IM1,k,j,i) += den*a1*bdt;
+      u0(m,IM2,k,j,i) += den*a2*bdt;
+      u0(m,IM3,k,j,i) += den*a3*bdt;
+      u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+      // u0(m,IEN,k,j,i) += Fv*den*bdt;
 
-//     par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-//     KOKKOS_LAMBDA(int m, int k, int j, int i) {
-//       Real den = u0(m,IDN,k,j,i);
+      if (flag_twofl) {
+        den = u0_(m,IDN,k,j,i);
+        u0_(m,IM1,k,j,i) += den*a1*bdt;
+        u0_(m,IM2,k,j,i) += den*a2*bdt;
+        u0_(m,IM3,k,j,i) += den*a3*bdt;
+        u0_(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+        // u0_(m,IEN,k,j,i) += Fv*den*bdt;
+      }
+    });
 
-//       if (flag_relativistic) {
-//         auto &ux = w0(m,IVX,k,j,i);
-//         auto &uy = w0(m,IVY,k,j,i);
-//         auto &uz = w0(m,IVZ,k,j,i);
+    // Relativistic case will require a Lorentz transformation
+    if (flag_relativistic) {
+      if (pmy_pack->pmhd != nullptr) {
+        auto &b = *bcc0;
+        auto &eos = peos->eos_data;
 
-//         Real ut = 1. + ux*ux + uy*uy + uz*uz;
-//         ut = sqrt(ut);
-//         den /= ut;
+        par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          // load single state conserved variables
+          MHDCons1D u;
+          u.d = u0(m,IDN,k,j,i);
+          u.mx = u0(m,IM1,k,j,i);
+          u.my = u0(m,IM2,k,j,i);
+          u.mz = u0(m,IM3,k,j,i);
+          u.e = u0(m,IEN,k,j,i);
 
-//         Real Fv_avg = den*(t1*ux + t2*uy + t3*uz)/ut/t0;
+          u.bx = 0.5*(b.x1f(m,k,j,i) + b.x1f(m,k,j,i+1));
+          u.by = 0.5*(b.x2f(m,k,j,i) + b.x2f(m,k,j+1,i));
+          u.bz = 0.5*(b.x3f(m,k,j,i) + b.x3f(m,k+1,j,i));
 
-//         u0(m,IEN,k,j,i) -= Fv_avg;
-//       }
-//       u0(m,IM1,k,j,i) -= den*t1/t0;
-//       u0(m,IM2,k,j,i) -= den*t2/t0;
-//       u0(m,IM3,k,j,i) -= den*t3/t0;
-//       if (flag_twofl) {
-//         den = u0_(m,IDN,k,j,i);
-//         u0_(m,IM1,k,j,i) -= den*t1/t0;
-//         u0_(m,IM2,k,j,i) -= den*t2/t0;
-//         u0_(m,IM3,k,j,i) -= den*t3/t0;
-//       }
-//     });
-//   }
+          // Compute (S^i S_i) (eqn C2)
+          Real s2 = SQR(u.mx) + SQR(u.my) + SQR(u.mz);
+          Real b2 = SQR(u.bx) + SQR(u.by) + SQR(u.bz);
+          Real rpar = (u.bx*u.mx + u.by*u.my + u.bz*u.mz)/u.d;
+
+          // call c2p function
+          // (inline function in ideal_c2p_mhd.hpp file)
+          HydPrim1D w;
+          bool dfloor_used = false, efloor_used = false;
+          //bool vceiling_used = false;
+          bool c2p_failure = false;
+          int iter_used = 0;
+          SingleC2P_IdealSRMHD(u, eos, s2, b2, rpar, w, dfloor_used,
+                              efloor_used, c2p_failure, iter_used);
+          // apply velocity ceiling if necessary
+          Real lor = sqrt(1.0 + SQR(w.vx) + SQR(w.vy) + SQR(w.vz));
+          if (lor > eos.gamma_max) {
+            //vceiling_used = true;
+            Real factor = sqrt((SQR(eos.gamma_max) - 1.0) / (SQR(lor) - 1.0));
+            w.vx *= factor;
+            w.vy *= factor;
+            w.vz *= factor;
+          }
+
+          // Temporarily store primitives in conserved state
+          u0(m,IDN,k,j,i) = w.d;
+          u0(m,IM1,k,j,i) = w.vx;
+          u0(m,IM2,k,j,i) = w.vy;
+          u0(m,IM3,k,j,i) = w.vz;
+          u0(m,IEN,k,j,i) = w.e;
+        });
+      } else {
+        auto &eos = peos->eos_data;
+
+        par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          // load single state conserved variables
+          HydCons1D u;
+          u.d = u0(m,IDN,k,j,i);
+          u.mx = u0(m,IM1,k,j,i);
+          u.my = u0(m,IM2,k,j,i);
+          u.mz = u0(m,IM3,k,j,i);
+          u.e = u0(m,IEN,k,j,i);
+
+          // Compute (S^i S_i) (eqn C2)
+          Real s2 = SQR(u.mx) + SQR(u.my) + SQR(u.mz);
+
+          // call c2p function
+          // (inline function in ideal_c2p_mhd.hpp file)
+          HydPrim1D w;
+          bool dfloor_used = false, efloor_used = false;
+          //bool vceiling_used = false;
+          bool c2p_failure = false;
+          int iter_used = 0;
+          SingleC2P_IdealSRHyd(u, eos, s2, w, dfloor_used, efloor_used,
+                              c2p_failure, iter_used);
+          // apply velocity ceiling if necessary
+          Real lor = sqrt(1.0 + SQR(w.vx) + SQR(w.vy) + SQR(w.vz));
+          if (lor > eos.gamma_max) {
+            //vceiling_used = true;
+            Real factor = sqrt((SQR(eos.gamma_max) - 1.0) / (SQR(lor) - 1.0));
+            w.vx *= factor;
+            w.vy *= factor;
+            w.vz *= factor;
+          }
+
+          u0(m,IDN,k,j,i) = w.d;
+          u0(m,IM1,k,j,i) = w.vx;
+          u0(m,IM2,k,j,i) = w.vy;
+          u0(m,IM3,k,j,i) = w.vz;
+          u0(m,IEN,k,j,i) = w.e;
+        });
+      }
+
+      // remove net momentum
+      Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
+      Kokkos::parallel_reduce("net_mom_3", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &sum_t2,
+                    Real &sum_t3) {
+        // compute n,k,j,i indices of thread
+        int m = (idx)/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is;
+        k += ks;
+        j += js;
+
+        Real u_t = sqrt(1. + u0(m,IVX,k,j,i)*u0(m,IVX,k,j,i) +
+                            u0(m,IVY,k,j,i)*u0(m,IVY,k,j,i) +
+                            u0(m,IVZ,k,j,i)*u0(m,IVZ,k,j,i));
+
+        Real den = u0(m,IDN,k,j,i)*u_t;
+        Real mom1 = den*u0(m,IVX,k,j,i);
+        Real mom2 = den*u0(m,IVY,k,j,i);
+        Real mom3 = den*u0(m,IVZ,k,j,i);
+
+        sum_t0 += den;
+        sum_t1 += mom1;
+        sum_t2 += mom2;
+        sum_t3 += mom3;
+      }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
+        Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
+
+    #if MPI_PARALLEL_ENABLED
+      Real m[4], gm[4];
+      m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
+      MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
+    #endif
+
+      // Compute average velocity
+      Real uA_x = t1/t0;
+      Real uA_y = t2/t0;
+      Real uA_z = t3/t0;
+
+      Real uA_0 = sqrt(1. + uA_x*uA_x + uA_y*uA_y + uA_z*uA_z);
+      Real betaA = sqrt(uA_x*uA_x + uA_y*uA_y + uA_z*uA_z)/uA_0;
+
+      Real vx = uA_x/uA_0;
+      Real vy = uA_y/uA_0;
+      Real vz = uA_z/uA_0;
+
+      // LIMIT temp
+
+      if (pmy_pack->pmhd != nullptr) {
+        auto &b = *bcc0;
+        auto &eos = peos->eos_data;
+
+        par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          u0(m,IEN,k,j,i) = fmin(u0(m,IEN,k,j,i), 40.*u0(m,IDN,k,j,i));
+
+          // load single state conserved variables
+          MHDPrim1D u;
+          u.d = u0(m,IDN,k,j,i);
+          u.vx = u0(m,IM1,k,j,i);
+          u.vy = u0(m,IM2,k,j,i);
+          u.vz = u0(m,IM3,k,j,i);
+          u.e = u0(m,IEN,k,j,i);
+
+          u.bx = 0.5*(b.x1f(m,k,j,i) + b.x1f(m,k,j,i+1));
+          u.by = 0.5*(b.x2f(m,k,j,i) + b.x2f(m,k,j+1,i));
+          u.bz = 0.5*(b.x3f(m,k,j,i) + b.x3f(m,k+1,j,i));
+
+          HydCons1D u_out;
+          SingleP2C_IdealSRMHD(u, eos.gamma, u_out);
+
+          Real en = u_out.d + u_out.e;
+          Real sx = u_out.mx;
+          Real sy = u_out.my;
+          Real sz = u_out.mz;
+
+          Real dens = u_out.d;
+
+          auto &w = u;
+
+          Real lorentz = sqrt(1. + w.vx*w.vx + w.vy*w.vy + w.vz*w.vz);
+          Real beta = sqrt(w.vx*w.vx + w.vy*w.vy + w.vz*w.vz)/lorentz;
+
+          u0(m,IDN,k,j,i) = dens;  // *uA_0*(1.-beta*betaA);
+
+          // Does not require knowledge of v
+          u0(m,IEN,k,j,i) = uA_0*en - uA_0*(sx*vx + sy*vy + sz*vz);
+          u0(m,IEN,k,j,i) -= u0(m,IDN,k,j,i);
+
+          u0(m,IM1,k,j,i) = sx + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vx;
+          u0(m,IM2,k,j,i) = sy + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vy;
+          u0(m,IM3,k,j,i) = sz + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vz;
+
+          u0(m,IM1,k,j,i) -= uA_0*en*vx;
+          u0(m,IM2,k,j,i) -= uA_0*en*vy;
+          u0(m,IM3,k,j,i) -= uA_0*en*vz;
+        });
+      } else {
+        auto &eos = peos->eos_data;
+
+        par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          u0(m,IEN,k,j,i) = fmin(u0(m,IEN,k,j,i), 40.*u0(m,IDN,k,j,i));
+
+          // load single state conserved variables
+          HydPrim1D u;
+          u.d = u0(m,IDN,k,j,i);
+          u.vx = u0(m,IM1,k,j,i);
+          u.vy = u0(m,IM2,k,j,i);
+          u.vz = u0(m,IM3,k,j,i);
+          u.e = u0(m,IEN,k,j,i);
+
+          HydCons1D u_out;
+          SingleP2C_IdealSRHyd(u, eos.gamma, u_out);
+
+          Real en = u_out.d + u_out.e;
+          Real sx = u_out.mx;
+          Real sy = u_out.my;
+          Real sz = u_out.mz;
+
+          Real dens = u_out.d;
+
+          auto &w = u;
+
+          Real lorentz = sqrt(1. + w.vx*w.vx + w.vy*w.vy + w.vz*w.vz);
+          Real beta = sqrt(w.vx*w.vx + w.vy*w.vy + w.vz*w.vz)/lorentz;
+
+          u0(m,IDN,k,j,i) = dens;  //*uA_0*(1.-beta*betaA);
+
+          // Does not require knowledge of v
+          u0(m,IEN,k,j,i) = uA_0*en - uA_0*(sx*vx + sy*vy + sz*vz);
+          u0(m,IEN,k,j,i) -= u0(m,IDN,k,j,i);
+          u0(m,IM1,k,j,i) = sx + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vx;
+          u0(m,IM2,k,j,i) = sy + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vy;
+          u0(m,IM3,k,j,i) = sz + (uA_0 - 1.)/(betaA*betaA)*(sx*vx + sy*vy + sz*vz)*vz;
+          u0(m,IM1,k,j,i) -= uA_0*en*vx;
+          u0(m,IM2,k,j,i) -= uA_0*en*vy;
+          u0(m,IM3,k,j,i) -= uA_0*en*vz;
+        });
+      }
+
+    } 
+
+  }
+  else { // set force to zero
+    par_for("force_zero",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      force_(m,0,k,j,i) = 0.0;
+      force_(m,1,k,j,i) = 0.0;
+      force_(m,2,k,j,i) = 0.0;
+    });
+  }
 
   return TaskStatus::complete;
 }
