@@ -633,7 +633,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     }
     Real mdot_stellar_enclosed = psn_ti->mdot_stellar_norm*mstar_enclosed;
     Real heat_rate_sn_enclosed = psn_ti->e_sn*mstar_enclosed*psn_ti->sn1a_per_m_star;
-    Real heat_rate_mdot_enclosed = mdot_stellar_enclosed*SQR(psn_ti->sig_v_stellar);
+    Real heat_rate_mdot_enclosed = (3.0/2.0)*mdot_stellar_enclosed*SQR(psn_ti->sig_v_stellar);
     
 
     if (global_variable::my_rank == 0) std::cout << "cooling rate = " << totcoolrate << std::endl;
@@ -2237,7 +2237,7 @@ void AddStellarMdot(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       }
       Real rho_dot = mdot_stellar_norm*rho_stellar;
       Real v_circ_sq = grav*mtot_enclosed/rad;
-      Real edens_dot = rho_dot*SQR(sig_v_stellar);
+      Real edens_dot = (3.0/2.0)*rho_dot*SQR(sig_v_stellar);
       // soft function
       Real w_dens = w0(m,IDN,k,j,i);
       Real w_temp = 1.0;
