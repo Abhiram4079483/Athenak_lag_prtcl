@@ -536,11 +536,13 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   Real bdt = (pdrive->beta[stage-1])*dt;
   Real current_time=pm->time;
   
+  bool scale_forcing = true;
+  // Removed the following option:
   // Turn on force scaling only after one dt_turb_update has passed. 
   // Otherwise if v=0 at t=0 then this would lead to unphysically large 
   // scaling factors.
-  bool scale_forcing = false;
-  if (current_time > dt_turb_update) scale_forcing = true;
+  // bool scale_forcing = false;
+  // if (current_time > dt_turb_update) scale_forcing = true;
 
 
   EquationOfState *peos;
