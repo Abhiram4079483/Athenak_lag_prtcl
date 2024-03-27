@@ -21,7 +21,7 @@
     #error NHISTORY > NREDUCTION in outputs.hpp
 #endif
 
-#define NOUTPUT_CHOICES 156
+#define NOUTPUT_CHOICES 157
 // choices for output variables used in <ouput> blocks in input file
 // TO ADD MORE CHOICES:
 //   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
@@ -40,7 +40,8 @@ static const char *var_choice[NOUTPUT_CHOICES] = {
   "mhd_u_s",   "mhd_w_s",    "mhd_wz",     "mhd_w2",
   "mhd_bcc1",  "mhd_bcc2",   "mhd_bcc3",   "mhd_bcc",    "mhd_u_bcc",     "mhd_w_bcc",
   // MHD derived variables
-  "mhd_jz", "mhd_j2", "mhd_curv", "mhd_k_jxb", "mhd_curv_perp", "mhd_bmag", "mhd_vA_mag",
+  "mhd_jz", "mhd_j2", "mhd_curv", "mhd_curv_alt", "mhd_k_jxb", "mhd_curv_perp",
+  "mhd_bmag", "mhd_vA_mag",
   "mhd_divb", "mhd_theta_jb", "mhd_theta_vb", "mhd_curv_B_ratio",
   "mhd_jcon",
   // useful for coarsened binary output
