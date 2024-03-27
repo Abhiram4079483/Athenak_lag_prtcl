@@ -80,9 +80,9 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
     tdriv_duration = static_cast<Real>(std::numeric_limits<float>::max()); // For constantly stirred turbulence, set this to float max
   }
   if (global_variable::my_rank == 0){
-    std::cout << "Initialising turbulence driving module" << std::endl << 
+    std::cout << "Initialising turbulence driving module" << std::endl <<
     " dedt = " << dedt << " tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
-  } 
+  }
   n_turb_updates_yet = 0;
 
   Real nlow_sqr = nlow*nlow;
@@ -398,16 +398,16 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
               kz = dkz*nkz;
 
               Real k[3] = {kx, ky, kz};
-              
+
 
               // Generate Fourier amplitudes
 
               if (driving_type == 0) {
-              
+
               kiso = sqrt(SQR(kx) + SQR(ky) + SQR(kz));
               if (kiso > 1e-16) {
                 if(spect_form==2) norm = 1.0/pow(kiso,(ex+2.0)/2.0); // power-law driving
-                else if (spect_form==1)  
+                else if (spect_form==1)
                 {
                   norm = fabs(parab_prefact*pow(kiso-k_peak,2.0)+1.0);// parabola in k-space
                   norm = pow(norm,0.5) * pow(k_peak/kiso, ((int)no_dir-1)/2.);
@@ -425,7 +425,7 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
                 if (kprl > 1e-16 && kprp > 1e-16) {
                   if(spect_form==2) norm = 1.0/pow(kprp,(ex_prp+1.0)/2.0)/pow(kprl,ex_prl/2.0);
 
-                  else if (spect_form==1)  
+                  else if (spect_form==1)
                   {
                     norm = fabs(parab_prefact*pow(kprp-k_peak,2.0)+1.0);// parabola in kperp-space
                     norm = pow(norm,0.5) * pow(k_peak/kprp, ((int)no_dir-1)/2.);
@@ -459,7 +459,7 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
                   akb_.h_view(dir,nmode) = sol_fraction*curlb+(1.0-sol_fraction)*diva;
                 }
               }
-              
+
               nmode++;
             }
           }
@@ -489,7 +489,7 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
                       ( ycos_(m,n,j)*zcos_(m,n,k) - ysin_(m,n,j)*zsin_(m,n,k) ) * xsin_(m,n,i);
           for (int dir = 0; dir < no_dir; dir ++){
             force_tmp2_(m,dir,k,j,i) += aka_.d_view(dir,n)*forc_real - akb_.d_view(dir,n)*forc_imag;
-          } 
+          }
         });
       }
       // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ computed." << std::endl;
@@ -535,11 +535,11 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   Real dt = pm->dt;
   Real bdt = (pdrive->beta[stage-1])*dt;
   Real current_time=pm->time;
-  
+
   bool scale_forcing = true;
   // Removed the following option:
-  // Turn on force scaling only after one dt_turb_update has passed. 
-  // Otherwise if v=0 at t=0 then this would lead to unphysically large 
+  // Turn on force scaling only after one dt_turb_update has passed.
+  // Otherwise if v=0 at t=0 then this would lead to unphysically large
   // scaling factors.
   // bool scale_forcing = false;
   // if (current_time > dt_turb_update) scale_forcing = true;
@@ -577,13 +577,13 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   auto &size = pmy_pack->pmb->mb_size;
 
   // Copy values of force_tmp1 into force array
-  // perform operations such as normalisation, 
+  // perform operations such as normalisation,
   // momentum subtraction directly on the force array
 
   // if (global_variable::my_rank == 0) std::cout << " norm_factor = " << norm_factor << std::endl;
 
   if ((current_time < tdriv_duration) || turb_flag != 1)
-  { 
+  {
     // Update the forcing and add momentum and energy only if the driving is continuous or t < tdriv_duration
 
     par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
@@ -671,11 +671,11 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   #endif
 
     t0 = std::max(t0, 1.0e-20);
-    
+
     if(fabs(t1)<1e-20){
       if(t1>=0) t1=1e-20;
       else t1=-1e-20;
-    } 
+    }
     // t1 = std::max(t1, 1.0e-20);
 
     Real m0 = t0;
@@ -696,7 +696,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
     if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
 
     // if (global_variable::my_rank == 0){
-    //   std::cout << " f.v original = " << t1 << ", m0 = " 
+    //   std::cout << " f.v original = " << t1 << ", m0 = "
     //   << m0 << ", scaling_factor = " << s << std::endl <<
     //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
     //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
@@ -708,7 +708,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
         force_(m,1,k,j,i) *= s;
         force_(m,2,k,j,i) *= s;
       });
-    } 
+    }
 
     par_for("push",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
@@ -982,7 +982,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
         });
       }
 
-    } 
+    }
 
   }
   else { // set force to zero

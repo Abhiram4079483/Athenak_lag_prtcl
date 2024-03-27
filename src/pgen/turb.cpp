@@ -26,7 +26,15 @@ void TurbulentHistory(HistoryData *pdata, Mesh *pm);
 //  \brief Problem Generator for turbulence
 
 void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
+  // Things to do for sims starting from ICs and restarts
+
+  // enroll user history function
+  user_hist_func = TurbulentHistory;
+
+  // end here for restarts
   if (restart) return;
+
+  // Things to do only for sims starting from ICs
   MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
   auto &indcs = pmy_mesh_->mb_indcs;
 
@@ -36,9 +44,6 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
        << "<hydro> or <mhd> block in input file" << std::endl;
     exit(EXIT_FAILURE);
   }
-
-  // enroll user history function
-  user_hist_func = TurbulentHistory;
 
   // capture variables for kernel
   int &is = indcs.is; int &ie = indcs.ie;
