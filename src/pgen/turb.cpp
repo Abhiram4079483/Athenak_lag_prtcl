@@ -228,9 +228,9 @@ void TurbulentHistory(HistoryData *pdata, Mesh *pm) {
     array_sum::GlobalSum hvars;
 
     // calculate mean B
-    hvars.the_array[0] = bcc(m,IBX,k,j,i);
-    hvars.the_array[1] = bcc(m,IBY,k,j,i);
-    hvars.the_array[2] = bcc(m,IBZ,k,j,i);
+    hvars.the_array[0] = bcc(m,IBX,k,j,i)*vol;
+    hvars.the_array[1] = bcc(m,IBY,k,j,i)*vol;
+    hvars.the_array[2] = bcc(m,IBZ,k,j,i)*vol;
 
     // 0 = < B^2 >
     Real B_mag_sq = bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
