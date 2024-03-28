@@ -267,6 +267,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     auto &size = pmbp->pmb->mb_size;
 
     // Set initial conditions
+    if (global_variable::my_rank == 0) {
+      std::cout << "Now initializing hydro/MHD variables." << "\n";
+    }
     par_for("pgen_trml", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real &x3min = size.d_view(m).x3min;
@@ -277,9 +280,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       Real rho = rho_0 * (density_contrast + (1.0-density_contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
       Real velx = velocity * 0.5 * std::tanh((x3v-z_interface)/smoothing_thickness);
       w0(m,IDN,k,j,i) = rho;
-      w0(m,IM1,k,j,i) = velx;
-      w0(m,IM2,k,j,i) = 0.0;
-      w0(m,IM3,k,j,i) = 0.0;
+      w0(m,IVX,k,j,i) = velx;
+      w0(m,IVY,k,j,i) = 0.0;
+      w0(m,IVZ,k,j,i) = 0.0;
       if (eos.is_ideal) {
         w0(m,IEN,k,j,i) = pgas_0/gm1;
       }
@@ -293,6 +296,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       pmbp->phydro->peos->PrimToCons(w0, u0, is, ie, js, je, ks, ke);
     } 
     else if (pmbp->pmhd != nullptr) {
+      if (global_variable::my_rank == 0) {
+        std::cout << "Now initializing MHD (only) variables." << "\n";
+      }
       Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 0); // 0 = x, 1 = y, 2 = z
       auto b0 = pmbp->pmhd->b0;
@@ -313,6 +319,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       });
       // Convert primitives to conserved
       pmbp->pmhd->peos->PrimToCons(w0, bcc0, u0, is, ie, js, je, ks, ke);
+    }
+    if (global_variable::my_rank == 0) {
+      std::cout << "Hydro/MHD variables initialization done" << "\n";
     }
   }
   return;
