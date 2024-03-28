@@ -813,10 +813,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
         // temperature in code unit
-        Real dens = u0(m,IDN,k,j,i);
+        Real dens = w0(m,IDN,k,j,i);
         varr.the_array[ipps] += vol;
-        darr.the_array[ipps] += vol*u0(m,IDN,k,j,i);
-        parr.the_array[ipps] += vol*u0(m,IEN,k,j,i)*gm1;
+        darr.the_array[ipps] += vol*w0(m,IDN,k,j,i);
+        parr.the_array[ipps] += vol*w0(m,IEN,k,j,i)*gm1;
       }, Kokkos::Sum<array_sn_ti::RadSum>(v_arr), 
          Kokkos::Sum<array_sn_ti::RadSum>(dens_arr),
          Kokkos::Sum<array_sn_ti::RadSum>(pres_arr));
