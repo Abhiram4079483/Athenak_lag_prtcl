@@ -480,7 +480,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("curv",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
+    // mhd magnitude of magnetic K jxB
     if (variable.compare("mhd_k_jxb") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
@@ -488,7 +488,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("k_jxb",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
+    // mhd magnitude of magnetic curvature perp
     if (variable.compare("mhd_curv_perp") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
@@ -496,7 +496,15 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("curv_perp",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
+    // mhd magnitude of magnetic curvature alt
+    if (variable.compare("mhd_curv_alt") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("curv_alt",i_derived,&(derived_var));
+    }
+
+    // mhd magnitude of magnetic field
     if (variable.compare("mhd_bmag") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
@@ -504,23 +512,36 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("bmag",i_derived,&(derived_var));
     }
 
-    // mhd divergence of B
-    if (variable.compare("mhd_divb") == 0) {
+    // mhd magnitude of Alfven Velocity
+    if (variable.compare("mhd_vA_mag") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
       int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("divb",i_derived,&(derived_var));
+      outvars.emplace_back("vA_mag",i_derived,&(derived_var));
     }
 
-    // added by GNW --- contravariant components of magnetic field
-    if (out_params.variable.compare("mhd_jcon") == 0) {
-      pm->pmb_pack->pmhd->SetSaveWBcc();
+    // ratio of curvature to magnetic field strength
+    if (variable.compare("mhd_curv_B_ratio") == 0) {
       out_params.contains_derived = true;
-      out_params.n_derived += 4;
-      outvars.emplace_back("jcon0",0,&(derived_var));
-      outvars.emplace_back("jcon1",1,&(derived_var));
-      outvars.emplace_back("jcon2",2,&(derived_var));
-      outvars.emplace_back("jcon3",3,&(derived_var));
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("curv_B_ratio",i_derived,&(derived_var));
+    }
+
+    // mhd_theta_jb
+    if (variable.compare("mhd_theta_jb") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("costheta_jb",i_derived,&(derived_var));
+    }
+
+    // mhd_theta_vb
+    if (variable.compare("mhd_theta_vb") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("costheta_vb",i_derived,&(derived_var));
     }
 
     // Hydro SGS tensor
@@ -562,6 +583,25 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("mhd_dynamo_U^2",6,&(derived_var));
       outvars.emplace_back("mhd_dynamo_dU",7,&(derived_var));
       out_params.n_derived += 8;
+    }
+
+    // added by GNW --- contravariant components of magnetic field
+    if (out_params.variable.compare("mhd_jcon") == 0) {
+      pm->pmb_pack->pmhd->SetSaveWBcc();
+      out_params.contains_derived = true;
+      out_params.n_derived += 4;
+      outvars.emplace_back("jcon0",0,&(derived_var));
+      outvars.emplace_back("jcon1",1,&(derived_var));
+      outvars.emplace_back("jcon2",2,&(derived_var));
+      outvars.emplace_back("jcon3",3,&(derived_var));
+    }
+
+    // mhd divergence of B
+    if (variable.compare("mhd_divb") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("divb",i_derived,&(derived_var));
     }
 
     // turbulent forcing
