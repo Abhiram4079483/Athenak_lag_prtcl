@@ -1261,7 +1261,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       temp = w0(m,ITM,k,j,i);
       eint = w0(m,ITM,k,j,i)*dens/gm1;
     }
-    Real ekin = w0(m,IDN,k,j,i) * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+    Real ekin = 0.5*w0(m,IDN,k,j,i) * (SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
     Real etot = eint+ekin;
     Real work = (gamma-1.0)*eint;
 
