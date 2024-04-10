@@ -225,7 +225,7 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 1; // increment derived variable index
   }
 
-  // magnitude of curvature = |b_hat dot nabla b_hat|.
+  // magnitude of curvature = |b_hat x (b_hat dot nabla b_hat)|.
   // Calculated from cell-centered fields.
   // Not computed in ghost zones since requires derivative
   if (name.compare("mhd_curv_alt") == 0) {
@@ -307,152 +307,149 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       Real curv2 = b1*db2_dx1 + b2*db2_dx2 + b3*db2_dx3;
       Real curv3 = b1*db3_dx1 + b2*db3_dx2 + b3*db3_dx3;
 
-      dv(m,i_dv,k,j,i) = sqrt(curv1*curv1 + curv2*curv2 + curv3*curv3);
+      // Calculate curvature = |b_hat x (b_hat dot nabla b_hat)|
+      Real curv1x = b2*curv3 - b3*curv2;
+      Real curv2x = b3*curv1 - b1*curv3;
+      Real curv3x = b1*curv2 - b2*curv1;
+
+      dv(m,i_dv,k,j,i) = sqrt(curv1x*curv1x + curv2x*curv2x + curv3x*curv3x);
     });
     i_dv += 1; // increment derived variable index
   }
 
-  // contravariant four-current jcon.  Calculated from cell-centered fields.
-  // Not computed in ghost zones since requires derivative
-  if (name.compare("mhd_jcon") == 0) {
-    Kokkos::realloc(derived_var, nmb, 4, n3, n2, n1);
-    auto jcon = derived_var;
-
-    // Coordinates
-    auto &coord = pm->pmb_pack->pcoord->coord_data;
-    bool &flat = coord.is_minkowski;
-    auto &spin = coord.bh_spin;
-
-    auto &dtold = pm->dtold;
-    auto w0_ = pm->pmb_pack->pmhd->w0;
-    auto bcc_ = pm->pmb_pack->pmhd->bcc0;
-    auto wsaved_ = pm->pmb_pack->pmhd->wsaved;
-    auto bccsaved_ = pm->pmb_pack->pmhd->bccsaved;
-
-    if (!pm->pmb_pack->pmhd->wbcc_saved) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-        << std::endl << "Cannot compute jcon without saved MHD state" << std::endl;
-      std::exit(EXIT_FAILURE);
-    }
-
-    par_for("jcon", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+  // cos of the angle between the current and the magnetic field vector
+  if (name.compare("mhd_theta_jb") == 0) {
+    if (derived_var.extent(4) <= 1)
+      Kokkos::realloc(derived_var, nmb, n_dv, n3, n2, n1);
+    auto dv = derived_var;
+    auto &bcc = pm->pmb_pack->pmhd->bcc0;
+    par_for("j2", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      Real &x1min = size.d_view(m).x1min;
-      Real &x1max = size.d_view(m).x1max;
-      Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
 
-      Real &x2min = size.d_view(m).x2min;
-      Real &x2max = size.d_view(m).x2max;
-      Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
-      Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
-
-      // Extract components of metric
-      Real glower[4][4], gupper[4][4];
-      ComputeMetricAndInverse(x1v, x2v, x3v, flat, spin, glower, gupper);
-
-      // Get 4-velocity for current step
-      const Real &uu1 = w0_(m,IVX,k,j,i);
-      const Real &uu2 = w0_(m,IVY,k,j,i);
-      const Real &uu3 = w0_(m,IVZ,k,j,i);
-
-      Real uu_sq = glower[1][1]*uu1*uu1 + 2.0*glower[1][2]*uu1*uu2
-                 + 2.0*glower[1][3]*uu1*uu3
-                 + glower[2][2]*uu2*uu2 + 2.0*glower[2][3]*uu2*uu3
-                 + glower[3][3]*uu3*uu3;
-      Real alpha = sqrt(-1.0/gupper[0][0]);
-      Real gamma = sqrt(1.0 + uu_sq);
-
-      Real ucon[4];
-      ucon[0] = gamma / alpha;
-      ucon[1] = uu1 - alpha * gamma * gupper[0][1];
-      ucon[2] = uu2 - alpha * gamma * gupper[0][2];
-      ucon[3] = uu3 - alpha * gamma * gupper[0][3];
-
-      // Get 4-velocity for last step
-      const Real &uu1saved = wsaved_(m,IVX,k,j,i);
-      const Real &uu2saved = wsaved_(m,IVY,k,j,i);
-      const Real &uu3saved = wsaved_(m,IVZ,k,j,i);
-
-      uu_sq = glower[1][1]*uu1saved*uu1saved + 2.0*glower[1][2]*uu1saved*uu2saved
-            + 2.0*glower[1][3]*uu1saved*uu3saved
-            + glower[2][2]*uu2saved*uu2saved + 2.0*glower[2][3]*uu2saved*uu3saved
-            + glower[3][3]*uu3saved*uu3saved;
-      gamma = sqrt(1.0 + uu_sq);
-
-      Real uconsaved[4];
-      uconsaved[0] = gamma / alpha;
-      uconsaved[1] = uu1saved - alpha * gamma * gupper[0][1];
-      uconsaved[2] = uu2saved - alpha * gamma * gupper[0][2];
-      uconsaved[3] = uu3saved - alpha * gamma * gupper[0][3];
-
-      // Lower 4-velocities
-      Real ucov[4], ucovsaved[4];
-      for (int mu=0; mu<4; ++mu) {
-        ucov[mu] = 0.0;
-        ucovsaved[mu] = 0.0;
-        for (int nu=0; nu<4; ++nu) {
-          ucov[mu] += glower[mu][nu]*ucon[nu];
-          ucovsaved[mu] += glower[mu][nu]*uconsaved[nu];
-        }
+      // calculate current
+      Real j1 = 0.0;
+      Real j2 = -(bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/size.d_view(m).dx1;
+      Real j3 =  (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/size.d_view(m).dx1;
+      if (multi_d) {
+        j1 += (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/size.d_view(m).dx2;
+        j3 -= (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/size.d_view(m).dx2;
       }
-
-      // Get bcon and bconsaved
-      Real bcon[4];
-      Real bconsaved[4];
-
-      bcon[0] = bcc_(m,IBX,k,j,i) * ucov[1] + bcc_(m,IBY,k,j,i) * ucov[2]
-              + bcc_(m,IBZ,k,j,i) * ucov[3];
-      bcon[1] = (bcc_(m,IBX,k,j,i) + bcon[0] * ucon[1]) / ucon[0];
-      bcon[2] = (bcc_(m,IBY,k,j,i) + bcon[0] * ucon[2]) / ucon[0];
-      bcon[3] = (bcc_(m,IBZ,k,j,i) + bcon[0] * ucon[3]) / ucon[0];
-
-      bconsaved[0] = bccsaved_(m,IBX,k,j,i) * ucovsaved[1]
-                   + bccsaved_(m,IBY,k,j,i) * ucovsaved[2]
-                   + bccsaved_(m,IBZ,k,j,i) * ucovsaved[3];
-      bconsaved[1] = (bccsaved_(m,IBX,k,j,i) + bconsaved[0]*uconsaved[1]) / uconsaved[0];
-      bconsaved[2] = (bccsaved_(m,IBY,k,j,i) + bconsaved[0]*uconsaved[2]) / uconsaved[0];
-      bconsaved[3] = (bccsaved_(m,IBZ,k,j,i) + bconsaved[0]*uconsaved[3]) / uconsaved[0];
-
-      // Lower bcon and bconsaved
-      Real bcov[4], bcovsaved[4];
-
-      for (int mu=0; mu<4; ++mu) {
-        bcov[mu] = 0.0;
-        bcovsaved[mu] = 0.0;
-        for (int nu=0; nu<4; ++nu) {
-          bcov[mu] += glower[mu][nu]*bcon[nu];
-          bcovsaved[mu] += glower[mu][nu]*bconsaved[nu];
-        }
+      if (three_d) {
+        j1 -= (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/size.d_view(m).dx3;
+        j2 += (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/size.d_view(m).dx3;
       }
+      // Calculate |J|
+      Real J_mag = sqrt(j1*j1 + j2*j2 + j3*j3);
 
-      // Compute current
-      for (int mu=0; mu<4; ++mu) {
-        if (dtold > 0) {
-          const Real gF0p = get_detg_Fcon(0, mu, ucov, bcov);
-          const Real gF0m = get_detg_Fcon(0, mu, ucovsaved, bcovsaved);
-          const Real gF1p = get_detg_Fcon(1, mu, ucov, bcov);
-          const Real gF1m = get_detg_Fcon(1, mu, ucovsaved, bcovsaved);
-          const Real gF2p = (multi_d) ? get_detg_Fcon(2, mu, ucov, bcov) : 0.;
-          const Real gF2m = (multi_d) ? get_detg_Fcon(2, mu, ucovsaved, bcovsaved) : 0.;
-          const Real gF3p = (three_d) ? get_detg_Fcon(3, mu, ucov, bcov) : 0.;
-          const Real gF3m = (three_d) ? get_detg_Fcon(3, mu, ucovsaved, bcovsaved) : 0.;
+      // Calculate |B|
+      Real B_mag = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                       + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                       + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i));
 
-          const Real dgF0 = (gF0p - gF0m) / dtold;
-          const Real dgF1 = (gF1p - gF1m) / (2 * size.d_view(m).dx1);
-          const Real dgF2 = (multi_d) ? (gF2p - gF2m) / (2 * size.d_view(m).dx2) : 0.;
-          const Real dgF3 = (three_d) ? (gF3p - gF3m) / (2 * size.d_view(m).dx3) : 0.;
+      // calculate j dot B
+      Real jdotB = j1*bcc(m,IBX,k,j,i) + j2*bcc(m,IBY,k,j,i) + j3*bcc(m,IBZ,k,j,i);
 
-          const Real detg = 1.;
-          jcon(m,mu,k,j,i) = 1. / (detg * sqrt(4. * M_PI)) * (dgF0 + dgF1 + dgF2 + dgF3);
-        } else {
-          // zero current if dtold == 0 (e.g., when we don't have a previous step)
-          jcon(m,mu,k,j,i) = 0.;
-        }
-      }
+      // calculate cos(theta) = j dot B / (|J| |B|)
+      dv(m,i_dv,k,j,i) = jdotB / (J_mag * B_mag);
     });
+    i_dv += 1; // increment derived variable index
+  }
+
+  // cos of the angle between the velocity and the magnetic field vector
+  if (name.compare("mhd_theta_vb") == 0) {
+    if (derived_var.extent(4) <= 1)
+      Kokkos::realloc(derived_var, nmb, n_dv, n3, n2, n1);
+    auto dv = derived_var;
+    auto &w0_ = pm->pmb_pack->pmhd->w0;
+    auto &bcc = pm->pmb_pack->pmhd->bcc0;
+    par_for("j2", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      // Calculate |v|
+      Real v_mag = sqrt( w0_(m,IVX,k,j,i)*w0_(m,IVX,k,j,i)
+                       + w0_(m,IVY,k,j,i)*w0_(m,IVY,k,j,i)
+                       + w0_(m,IVZ,k,j,i)*w0_(m,IVZ,k,j,i));
+
+      // Calculate |B|
+      Real B_mag = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                       + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                       + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i));
+
+      // calculate v dot B
+      Real vdotB = w0_(m,IVX,k,j,i)*bcc(m,IBX,k,j,i)
+                 + w0_(m,IVY,k,j,i)*bcc(m,IBY,k,j,i)
+                 + w0_(m,IVZ,k,j,i)*bcc(m,IBZ,k,j,i);
+
+      // calculate cos(theta) = v dot B / (|v| |B|)
+      dv(m,i_dv,k,j,i) = vdotB / (v_mag * B_mag);
+    });
+    i_dv += 1; // increment derived variable index
+  }
+
+  // magnitude of curvature over the magnitude of B
+  if (name.compare("mhd_curv_B_ratio") == 0) {
+    if (derived_var.extent(4) <= 1)
+      Kokkos::realloc(derived_var, nmb, n_dv, n3, n2, n1);
+    auto dv = derived_var;
+    auto &bcc = pm->pmb_pack->pmhd->bcc0;
+    par_for("curv_B_ratio", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      // Calculate |B|
+      Real &Bx = bcc(m,IBX,k,j,i);
+      Real &By = bcc(m,IBY,k,j,i);
+      Real &Bz = bcc(m,IBZ,k,j,i);
+
+      Real B_mag_squared = (Bx*Bx + By*By + Bz*Bz);
+      Real B_mag = sqrt(B_mag_squared);
+
+      // Calculate gradB tensor
+      Real dBx_dx = (bcc(m,IBX,k,j,i+1) - bcc(m,IBX,k,j,i-1))/(2.0*size.d_view(m).dx1);
+      Real dBx_dy = (bcc(m,IBX,k,j+1,i) - bcc(m,IBX,k,j-1,i))/(2.0*size.d_view(m).dx2);
+      Real dBx_dz = (bcc(m,IBX,k+1,j,i) - bcc(m,IBX,k-1,j,i))/(2.0*size.d_view(m).dx3);
+
+      Real dBy_dx = (bcc(m,IBY,k,j,i+1) - bcc(m,IBY,k,j,i-1))/(2.0*size.d_view(m).dx1);
+      Real dBy_dy = (bcc(m,IBY,k,j+1,i) - bcc(m,IBY,k,j-1,i))/(2.0*size.d_view(m).dx2);
+      Real dBy_dz = (bcc(m,IBY,k+1,j,i) - bcc(m,IBY,k-1,j,i))/(2.0*size.d_view(m).dx3);
+
+      Real dBz_dx = (bcc(m,IBZ,k,j,i+1) - bcc(m,IBZ,k,j,i-1))/(2.0*size.d_view(m).dx1);
+      Real dBz_dy = (bcc(m,IBZ,k,j+1,i) - bcc(m,IBZ,k,j-1,i))/(2.0*size.d_view(m).dx2);
+      Real dBz_dz = (bcc(m,IBZ,k+1,j,i) - bcc(m,IBZ,k-1,j,i))/(2.0*size.d_view(m).dx3);
+
+      Real BdotGradB_x = (Bx * dBx_dx + By * dBx_dy + Bz * dBx_dz);
+      Real BdotGradB_y = (Bx * dBy_dx + By * dBy_dy + Bz * dBy_dz);
+      Real BdotGradB_z = (Bx * dBz_dx + By * dBz_dy + Bz * dBz_dz);
+
+      Real Identity_minus_bhat_bhat_xx = 1.0 - Bx*Bx/B_mag_squared;
+      Real Identity_minus_bhat_bhat_xy = 0.0 - Bx*By/B_mag_squared;
+      Real Identity_minus_bhat_bhat_xz = 0.0 - Bx*Bz/B_mag_squared;
+
+      Real Identity_minus_bhat_bhat_yx = 0.0 - By*Bx/B_mag_squared;
+      Real Identity_minus_bhat_bhat_yy = 1.0 - By*By/B_mag_squared;
+      Real Identity_minus_bhat_bhat_yz = 0.0 - By*Bz/B_mag_squared;
+
+      Real Identity_minus_bhat_bhat_zx = 0.0 - Bz*Bx/B_mag_squared;
+      Real Identity_minus_bhat_bhat_zy = 0.0 - Bz*By/B_mag_squared;
+      Real Identity_minus_bhat_bhat_zz = 1.0 - Bz*Bz/B_mag_squared;
+
+      // Calculate curvature which is |(B.gradB).(I - bhat bhat)/B^2|
+      Real curv1 = (
+            BdotGradB_x * Identity_minus_bhat_bhat_xx
+          + BdotGradB_y * Identity_minus_bhat_bhat_yx
+          + BdotGradB_z * Identity_minus_bhat_bhat_zx
+        );
+      Real curv2 = (
+            BdotGradB_x * Identity_minus_bhat_bhat_xy
+          + BdotGradB_y * Identity_minus_bhat_bhat_yy
+          + BdotGradB_z * Identity_minus_bhat_bhat_zy
+        );
+      Real curv3 = (
+            BdotGradB_x * Identity_minus_bhat_bhat_xz
+          + BdotGradB_y * Identity_minus_bhat_bhat_yz
+          + BdotGradB_z * Identity_minus_bhat_bhat_zz
+        );
+
+      dv(m,i_dv,k,j,i) = sqrt(curv1*curv1+curv2*curv2+curv3*curv3)/B_mag_squared/B_mag;
+    });
+    i_dv += 1; // increment derived variable index
   }
 
   // get all sgs terms for the MHD equations
@@ -869,6 +866,23 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
     i_dv += 1; // increment derived variable index
   }
 
+  // magnitude of vA = |bcc|/sqrt(rho)
+  // Calculated from cell-centered fields.
+  if (name.compare("mhd_vA_mag") == 0) {
+    if (derived_var.extent(4) <= 1)
+      Kokkos::realloc(derived_var, nmb, n_dv, n3, n2, n1);
+    auto dv = derived_var;
+    auto &bcc = pm->pmb_pack->pmhd->bcc0;
+    auto &u0 = pm->pmb_pack->pmhd->u0;
+    par_for("vA_mag", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      dv(m,i_dv,k,j,i) = sqrt( bcc(m,IBX,k,j,i)*bcc(m,IBX,k,j,i)
+                             + bcc(m,IBY,k,j,i)*bcc(m,IBY,k,j,i)
+                             + bcc(m,IBZ,k,j,i)*bcc(m,IBZ,k,j,i))/sqrt(u0(m,IDN,k,j,i));
+    });
+    i_dv += 1; // increment derived variable index
+  }
+
   // Calculated from cell-centered fields.
   // Not computed in ghost zones since requires derivative
   if (name.compare("mhd_dynamo_ks") == 0) {
@@ -998,6 +1012,149 @@ void BaseTypeOutput::ComputeDerivedVariable(std::string name, Mesh *pm) {
       dv(m,i_dv,k,j,i) = divb;
     });
     i_dv += 1; // increment derived variable index
+  }
+
+  // contravariant four-current jcon.  Calculated from cell-centered fields.
+  // Not computed in ghost zones since requires derivative
+  if (name.compare("mhd_jcon") == 0) {
+    Kokkos::realloc(derived_var, nmb, 4, n3, n2, n1);
+    auto jcon = derived_var;
+
+    // Coordinates
+    auto &coord = pm->pmb_pack->pcoord->coord_data;
+    bool &flat = coord.is_minkowski;
+    auto &spin = coord.bh_spin;
+
+    auto &dtold = pm->dtold;
+    auto w0_ = pm->pmb_pack->pmhd->w0;
+    auto bcc_ = pm->pmb_pack->pmhd->bcc0;
+    auto wsaved_ = pm->pmb_pack->pmhd->wsaved;
+    auto bccsaved_ = pm->pmb_pack->pmhd->bccsaved;
+
+    if (!pm->pmb_pack->pmhd->wbcc_saved) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+        << std::endl << "Cannot compute jcon without saved MHD state" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+
+    par_for("jcon", DevExeSpace(), 0, (nmb-1), ks, ke, js, je, is, ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      Real &x1min = size.d_view(m).x1min;
+      Real &x1max = size.d_view(m).x1max;
+      Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
+
+      Real &x2min = size.d_view(m).x2min;
+      Real &x2max = size.d_view(m).x2max;
+      Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
+
+      Real &x3min = size.d_view(m).x3min;
+      Real &x3max = size.d_view(m).x3max;
+      Real x3v = CellCenterX(k-ks, indcs.nx3, x3min, x3max);
+
+      // Extract components of metric
+      Real glower[4][4], gupper[4][4];
+      ComputeMetricAndInverse(x1v, x2v, x3v, flat, spin, glower, gupper);
+
+      // Get 4-velocity for current step
+      const Real &uu1 = w0_(m,IVX,k,j,i);
+      const Real &uu2 = w0_(m,IVY,k,j,i);
+      const Real &uu3 = w0_(m,IVZ,k,j,i);
+
+      Real uu_sq = glower[1][1]*uu1*uu1 + 2.0*glower[1][2]*uu1*uu2
+                 + 2.0*glower[1][3]*uu1*uu3
+                 + glower[2][2]*uu2*uu2 + 2.0*glower[2][3]*uu2*uu3
+                 + glower[3][3]*uu3*uu3;
+      Real alpha = sqrt(-1.0/gupper[0][0]);
+      Real gamma = sqrt(1.0 + uu_sq);
+
+      Real ucon[4];
+      ucon[0] = gamma / alpha;
+      ucon[1] = uu1 - alpha * gamma * gupper[0][1];
+      ucon[2] = uu2 - alpha * gamma * gupper[0][2];
+      ucon[3] = uu3 - alpha * gamma * gupper[0][3];
+
+      // Get 4-velocity for last step
+      const Real &uu1saved = wsaved_(m,IVX,k,j,i);
+      const Real &uu2saved = wsaved_(m,IVY,k,j,i);
+      const Real &uu3saved = wsaved_(m,IVZ,k,j,i);
+
+      uu_sq = glower[1][1]*uu1saved*uu1saved + 2.0*glower[1][2]*uu1saved*uu2saved
+            + 2.0*glower[1][3]*uu1saved*uu3saved
+            + glower[2][2]*uu2saved*uu2saved + 2.0*glower[2][3]*uu2saved*uu3saved
+            + glower[3][3]*uu3saved*uu3saved;
+      gamma = sqrt(1.0 + uu_sq);
+
+      Real uconsaved[4];
+      uconsaved[0] = gamma / alpha;
+      uconsaved[1] = uu1saved - alpha * gamma * gupper[0][1];
+      uconsaved[2] = uu2saved - alpha * gamma * gupper[0][2];
+      uconsaved[3] = uu3saved - alpha * gamma * gupper[0][3];
+
+      // Lower 4-velocities
+      Real ucov[4], ucovsaved[4];
+      for (int mu=0; mu<4; ++mu) {
+        ucov[mu] = 0.0;
+        ucovsaved[mu] = 0.0;
+        for (int nu=0; nu<4; ++nu) {
+          ucov[mu] += glower[mu][nu]*ucon[nu];
+          ucovsaved[mu] += glower[mu][nu]*uconsaved[nu];
+        }
+      }
+
+      // Get bcon and bconsaved
+      Real bcon[4];
+      Real bconsaved[4];
+
+      bcon[0] = bcc_(m,IBX,k,j,i) * ucov[1] + bcc_(m,IBY,k,j,i) * ucov[2]
+              + bcc_(m,IBZ,k,j,i) * ucov[3];
+      bcon[1] = (bcc_(m,IBX,k,j,i) + bcon[0] * ucon[1]) / ucon[0];
+      bcon[2] = (bcc_(m,IBY,k,j,i) + bcon[0] * ucon[2]) / ucon[0];
+      bcon[3] = (bcc_(m,IBZ,k,j,i) + bcon[0] * ucon[3]) / ucon[0];
+
+      bconsaved[0] = bccsaved_(m,IBX,k,j,i) * ucovsaved[1]
+                   + bccsaved_(m,IBY,k,j,i) * ucovsaved[2]
+                   + bccsaved_(m,IBZ,k,j,i) * ucovsaved[3];
+      bconsaved[1] = (bccsaved_(m,IBX,k,j,i) + bconsaved[0]*uconsaved[1]) / uconsaved[0];
+      bconsaved[2] = (bccsaved_(m,IBY,k,j,i) + bconsaved[0]*uconsaved[2]) / uconsaved[0];
+      bconsaved[3] = (bccsaved_(m,IBZ,k,j,i) + bconsaved[0]*uconsaved[3]) / uconsaved[0];
+
+      // Lower bcon and bconsaved
+      Real bcov[4], bcovsaved[4];
+
+      for (int mu=0; mu<4; ++mu) {
+        bcov[mu] = 0.0;
+        bcovsaved[mu] = 0.0;
+        for (int nu=0; nu<4; ++nu) {
+          bcov[mu] += glower[mu][nu]*bcon[nu];
+          bcovsaved[mu] += glower[mu][nu]*bconsaved[nu];
+        }
+      }
+
+      // Compute current
+      for (int mu=0; mu<4; ++mu) {
+        if (dtold > 0) {
+          const Real gF0p = get_detg_Fcon(0, mu, ucov, bcov);
+          const Real gF0m = get_detg_Fcon(0, mu, ucovsaved, bcovsaved);
+          const Real gF1p = get_detg_Fcon(1, mu, ucov, bcov);
+          const Real gF1m = get_detg_Fcon(1, mu, ucovsaved, bcovsaved);
+          const Real gF2p = (multi_d) ? get_detg_Fcon(2, mu, ucov, bcov) : 0.;
+          const Real gF2m = (multi_d) ? get_detg_Fcon(2, mu, ucovsaved, bcovsaved) : 0.;
+          const Real gF3p = (three_d) ? get_detg_Fcon(3, mu, ucov, bcov) : 0.;
+          const Real gF3m = (three_d) ? get_detg_Fcon(3, mu, ucovsaved, bcovsaved) : 0.;
+
+          const Real dgF0 = (gF0p - gF0m) / dtold;
+          const Real dgF1 = (gF1p - gF1m) / (2 * size.d_view(m).dx1);
+          const Real dgF2 = (multi_d) ? (gF2p - gF2m) / (2 * size.d_view(m).dx2) : 0.;
+          const Real dgF3 = (three_d) ? (gF3p - gF3m) / (2 * size.d_view(m).dx3) : 0.;
+
+          const Real detg = 1.;
+          jcon(m,mu,k,j,i) = 1. / (detg * sqrt(4. * M_PI)) * (dgF0 + dgF1 + dgF2 + dgF3);
+        } else {
+          // zero current if dtold == 0 (e.g., when we don't have a previous step)
+          jcon(m,mu,k,j,i) = 0.;
+        }
+      }
+    });
   }
 
   // radiation moments
