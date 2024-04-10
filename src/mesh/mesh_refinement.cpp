@@ -73,7 +73,7 @@ MeshRefinement::MeshRefinement(Mesh *pm, ParameterInput *pin) :
       check_cons_ = true;
     }
     if (pin->DoesParameterExist("mesh_refinement", "dvel_max")) {
-      dd_threshold_ = pin->GetReal("mesh_refinement", "dvel_max");
+      dv_threshold_ = pin->GetReal("mesh_refinement", "dvel_max");
       check_cons_ = true;
     }
     if (pin->DoesParameterExist("mesh_refinement", "chi_min")) {
