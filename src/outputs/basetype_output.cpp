@@ -64,35 +64,35 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
 
   // check that appropriate physics is defined for requested output variable
   // TODO(@user): Index limits of variable choices below may change if more choices added
-  if ((ivar<16) && (pm->pmb_pack->phydro == nullptr)) {
+  if ((ivar<17) && (pm->pmb_pack->phydro == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Hydro variable requested in <output> block '"
        << out_params.block_name << "' but no Hydro object has been constructed."
        << std::endl << "Input file is likely missing a <hydro> block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=16) && (ivar<49) && (pm->pmb_pack->pmhd == nullptr)) {
+  if ((ivar>=17) && (ivar<54) && (pm->pmb_pack->pmhd == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of MHD variable requested in <output> block '"
        << out_params.block_name << "' but no MHD object has been constructed."
        << std::endl << "Input file is likely missing a <mhd> block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar==49) && (pm->pmb_pack->pturb == nullptr)) {
+  if ((ivar==54) && (pm->pmb_pack->pturb == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Force variable requested in <output> block '"
        << out_params.block_name << "' but no Force object has been constructed."
        << std::endl << "Input file is likely missing a <turb_driving> block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if (ivar==50 && (pm->pmb_pack->prad == nullptr)) {
+  if (ivar==55 && (pm->pmb_pack->prad == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Radiation moments requested in <output> block '"
        << out_params.block_name << "' but no Radiation object has been constructed."
        << std::endl << "Input file is likely missing a <radiation> block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar==51 || ivar==52) &&
+  if ((ivar==55 || ivar==56) &&
       ((pm->pmb_pack->prad == nullptr) ||
        (pm->pmb_pack->phydro == nullptr && pm->pmb_pack->pmhd == nullptr))) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
@@ -101,7 +101,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
        << " constructed, or corresponding Hydro or MHD object missing" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=52) && (ivar<67) &&
+  if ((ivar>=56) && (ivar<72) &&
       (pm->pmb_pack->prad == nullptr || pm->pmb_pack->phydro == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Radiation Hydro variables requested in <output> block '"
@@ -109,7 +109,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
        << std::endl << "Input file is likely missing corresponding block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=67) && (ivar<87) &&
+  if ((ivar>=72) && (ivar<92) &&
       (pm->pmb_pack->prad == nullptr || pm->pmb_pack->pmhd == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Radiation MHD variables requested in <output> block '"
@@ -117,28 +117,28 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
        << std::endl << "Input file is likely missing corresponding block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=87) && (ivar<105) && (pm->pmb_pack->padm == nullptr)) {
+  if ((ivar>=92) && (ivar<110) && (pm->pmb_pack->padm == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of ADM variable requested in <output> block '"
        << out_params.block_name << "' but ADM object not constructed."
        << std::endl << "Input file is likely missing corresponding block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=105) && (ivar<128) && (pm->pmb_pack->pz4c == nullptr)) {
+  if ((ivar>=110) && (ivar<133) && (pm->pmb_pack->pz4c == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of Z4c variable requested in <output> block '"
        << out_params.block_name << "' but Z4c object not constructed."
        << std::endl << "Input file is likely missing corresponding block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=140) && (ivar<143) && (pm->pmb_pack->pz4c == nullptr)) {
+  if ((ivar>=133) && (ivar<136) && (pm->pmb_pack->pz4c == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of weyl variable requested in <output> block '"
        << out_params.block_name << "' but weyl object not constructed."
        << std::endl << "Input file is likely missing corresponding block" << std::endl;
     exit(EXIT_FAILURE);
   }
-  if ((ivar>=143) && (ivar<145) && (pm->pmb_pack->ppart == nullptr)) {
+  if ((ivar>=155) && (ivar<157) && (pm->pmb_pack->ppart == nullptr)) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
        << "Output of particles requested in <output> block '"
        << out_params.block_name << "' but particle object not constructed."
@@ -480,7 +480,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("curv",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
+    // mhd magnitude of magnetic K jxB
     if (variable.compare("mhd_k_jxb") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
@@ -488,7 +488,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("k_jxb",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
+    // mhd magnitude of magnetic curvature perp
     if (variable.compare("mhd_curv_perp") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
@@ -496,7 +496,15 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("curv_perp",i_derived,&(derived_var));
     }
 
-    // mhd magnitude of magnetic curvature
+    // mhd magnitude of magnetic curvature alt
+    if (variable.compare("mhd_curv_alt") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("curv_alt",i_derived,&(derived_var));
+    }
+
+    // mhd magnitude of magnetic field
     if (variable.compare("mhd_bmag") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
@@ -504,23 +512,36 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("bmag",i_derived,&(derived_var));
     }
 
-    // mhd divergence of B
-    if (variable.compare("mhd_divb") == 0) {
+    // mhd magnitude of Alfven Velocity
+    if (variable.compare("mhd_vA_mag") == 0) {
       out_params.contains_derived = true;
       out_params.n_derived += 1;
       int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("divb",i_derived,&(derived_var));
+      outvars.emplace_back("vA_mag",i_derived,&(derived_var));
     }
 
-    // added by GNW --- contravariant components of magnetic field
-    if (out_params.variable.compare("mhd_jcon") == 0) {
-      pm->pmb_pack->pmhd->SetSaveWBcc();
+    // ratio of curvature to magnetic field strength
+    if (variable.compare("mhd_curv_B_ratio") == 0) {
       out_params.contains_derived = true;
-      out_params.n_derived += 4;
-      outvars.emplace_back("jcon0",0,&(derived_var));
-      outvars.emplace_back("jcon1",1,&(derived_var));
-      outvars.emplace_back("jcon2",2,&(derived_var));
-      outvars.emplace_back("jcon3",3,&(derived_var));
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("curv_B_ratio",i_derived,&(derived_var));
+    }
+
+    // mhd_theta_jb
+    if (variable.compare("mhd_theta_jb") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("costheta_jb",i_derived,&(derived_var));
+    }
+
+    // mhd_theta_vb
+    if (variable.compare("mhd_theta_vb") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("costheta_vb",i_derived,&(derived_var));
     }
 
     // Hydro SGS tensor
@@ -562,6 +583,25 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("mhd_dynamo_U^2",6,&(derived_var));
       outvars.emplace_back("mhd_dynamo_dU",7,&(derived_var));
       out_params.n_derived += 8;
+    }
+
+    // added by GNW --- contravariant components of magnetic field
+    if (out_params.variable.compare("mhd_jcon") == 0) {
+      pm->pmb_pack->pmhd->SetSaveWBcc();
+      out_params.contains_derived = true;
+      out_params.n_derived += 4;
+      outvars.emplace_back("jcon0",0,&(derived_var));
+      outvars.emplace_back("jcon1",1,&(derived_var));
+      outvars.emplace_back("jcon2",2,&(derived_var));
+      outvars.emplace_back("jcon3",3,&(derived_var));
+    }
+
+    // mhd divergence of B
+    if (variable.compare("mhd_divb") == 0) {
+      out_params.contains_derived = true;
+      out_params.n_derived += 1;
+      int i_derived = out_params.n_derived - 1;
+      outvars.emplace_back("divb",i_derived,&(derived_var));
     }
 
     // turbulent forcing
