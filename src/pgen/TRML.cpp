@@ -1008,7 +1008,7 @@ void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   MPI_Allreduce(MPI_IN_PLACE, &net_heat, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
 #endif
   if (global_variable::my_rank == 0) {
-    if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0 && bta_time > 0.99) {
         std::cout << " net_cool=" << net_cool << std::endl
                   << " net_heat=" << net_heat << std::endl;
     }
@@ -1106,7 +1106,7 @@ void FrameTracking(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   MPI_Allreduce(MPI_IN_PLACE, &max_z_peak, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
 #endif
 
-    if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0 && bta_time > 0.99) {
       std::cout << " vol_peak=" << vol_peak << std::endl;
     }
   if(vol_peak > 0.){
@@ -1219,7 +1219,7 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   MPI_Allreduce(MPI_IN_PLACE, &nceiling_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
 #endif
   if (global_variable::my_rank == 0) {
-    if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0 && bta_time > 0.99) {
       if (nceiling_count >0) {
         std::cout << " Temperature ceiling implementation is active." << std::endl;
         std::cout << " nceiling_count=" << nceiling_count << std::endl;
@@ -1306,7 +1306,7 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   MPI_Allreduce(MPI_IN_PLACE, &nfloor_count, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
 #endif
   if (global_variable::my_rank == 0) {
-    if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0 && bta_time > 0.99) {
       if (nfloor_count >0) {
         std::cout << " Temperature floor implementation is active." << std::endl;
         std::cout << " nfloor_count=" << nfloor_count << std::endl;
