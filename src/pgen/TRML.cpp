@@ -51,7 +51,7 @@ struct pgen_trml {
   Real T_peak_lo, T_peak_hi;
   Real T_cold_lo, T_cold_hi;
   Real T_hot_lo, T_hot_hi;
-  Real beta_lo, beta_hi, alpha_heat, heat_coefficient; 
+  Real beta_lo, beta_hi, alpha_heat, heat_coefficient;
   Real dt_cutoff, cfl_cool;
   Real smoothing_thickness, z_interface;
 
@@ -63,7 +63,7 @@ struct pgen_trml {
   int  ndiag;
   bool cool_subc;       // toggle cooling subcycling on/off
   Real cool_subfac;     // ratio between cooling time and dt used for time stepping
-                        // - used in user time step function 
+                        // - used in user time step function
   bool use_temp_floor_cool; // turn on a floor for the radiative cooling
   Real T_floor_cool;    // switch off radiative cooling below for T<T_floor_cool
   bool use_temp_ceiling;// toggle temperature ceiling on/off
@@ -194,7 +194,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   }
   else{
     ptrml->dens_ceiling = FLT_MAX;
-  } 
+  }
   ptrml->ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
 
   ptrml->use_frame_tracking = pin->GetOrAddBoolean("problem","use_frame_tracking", false); // switch on/off frame tracking so that gas close to T_peak stays close to the center
@@ -211,7 +211,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       std::cout << "setting t_cool_0 = " << t_cool_0 << "\n";
       ptrml->xi = ptrml->t_shear / t_cool_0;
       std::cout << "xi is now = " << ptrml->xi << "\n";
-    }  
+    }
     ptrml->xi = ptrml->t_shear / t_cool_0;
   }
 
@@ -254,7 +254,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     std::cout << std::setprecision(16) << "T_hot_lo = " << ptrml->T_hot_lo << "\n";
     std::cout << std::setprecision(16) << "T_hot_hi = " << ptrml->T_hot_hi << "\n";
     std::cout << std::setprecision(16) << "dfloor = " << ptrml->dfloor << "\n";
-    std::cout << std::setprecision(16) << "pfloor = " << ptrml->pfloor << "\n"; 
+    std::cout << std::setprecision(16) << "pfloor = " << ptrml->pfloor << "\n";
   }
   // End print info
 
@@ -292,7 +292,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       Real &x3max = size.d_view(m).x3max;
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-      
+
       Real rho = rho_0 * (density_contrast + (1.0-density_contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
       Real velx = velocity * 0.5 * std::tanh((x3v-z_interface)/smoothing_thickness);
       w0(m,IDN,k,j,i) = rho;
@@ -305,12 +305,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       // add passive scalars
       if(nscalars>1){
         w0(m,nfluid,k,j,i) = 0.5 * (1.0+std::tanh((z_interface-x3v)/smoothing_thickness));
-      }  
+      }
     });
     // Convert primitives to conserved
     if (pmbp->phydro != nullptr) {
       pmbp->phydro->peos->PrimToCons(w0, u0, is, ie, js, je, ks, ke);
-    } 
+    }
     else if (pmbp->pmhd != nullptr) {
       if (global_variable::my_rank == 0) {
         std::cout << "Now initializing MHD (only) variables." << "\n";
@@ -413,7 +413,7 @@ void UserZBoundaryConditions(Mesh *pm) {
         // noinflow at inner x3 BC
         if (n==(IVZ)){
           w0_(m,n,ks-k-1,j,i) = 0.0;
-        } 
+        }
         else {
           w0_(m,n,ks-k-1,j,i) = w0_(m,n,ks,j,i);
         }
@@ -427,10 +427,10 @@ void UserZBoundaryConditions(Mesh *pm) {
         else if (n == (IEN) || (n==ITM)){
           if (use_e){
             w0_(m,n,ke+k+1,j,i) = pgas_0 /gm1 ;
-          } 
+          }
           else {
             w0_(m,n,ke+k+1,j,i) = pgas_0 /rho_0 ;
-          } 
+          }
         }
         else if (n == (IVX)){
           w0_(m,n,ke+k+1,j,i) = 0.5*velocity;
@@ -683,7 +683,7 @@ void UserTimeStep(Mesh *pm){
   }, Kokkos::Min<Real>(dtnew_loc));
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &dtnew_loc, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
-#endif 
+#endif
   pm->pgen->dtnew = dtnew_loc;
 
   return;
@@ -850,7 +850,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
      Kokkos::Max<Real>(max_vtot),
      Kokkos::Max<Real>(max_temp),
      Kokkos::Max<Real>(max_eint),
-     Kokkos::Sum<Real>(tot_mass), 
+     Kokkos::Sum<Real>(tot_mass),
      Kokkos::Sum<Real>(tot_eint),
      Kokkos::Sum<Real>(tot_vol),
      Kokkos::Sum<Real>(tot_vsq),
@@ -873,7 +873,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real glob_sum[4];
   for(int index=0; index<4; index++){
     glob_sum[index]=0.0;
-  } 
+  }
   //MPI_Allreduce(MPI_IN_PLACE, &dtnew, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_min, gm_min, 12, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_max, gm_max, 7, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
@@ -908,7 +908,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   // ptrml->tot_coolrate = totcoolrate;
   Real vrms = sqrt(tot_vsq/tot_vol);
   if (global_variable::my_rank == 0 && bta_time > 0.99) {
-    std::cout << std::setprecision(16)  
+    std::cout << std::setprecision(16)
               << " min_d=" << min_dens << " max_d=" << max_dens << std::endl
               << " min_T=" << min_temp << " max_T=" << max_temp << std::endl
               << " min_v=" << min_vtot    << " max_v=" << max_vtot    << std::endl
@@ -1001,7 +1001,7 @@ void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       cooling_heating=Edot_cool-Edot_heat;
     }
     u0(m,IEN,k,j,i) -= bdt * cooling_heating;
-    
+
   }, Kokkos::Sum<Real>(net_cool), Kokkos::Sum<Real>(net_heat));
 #if MPI_PARALLEL_ENABLED
   MPI_Allreduce(MPI_IN_PLACE, &net_cool, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
@@ -1188,9 +1188,9 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     int i = (idx - m*nkji - k*nji - j*nx1) + is;
     k += ks;
     j += js;
-    Real dens=1.0, temp = 1.0, eint = 1.0; 
+    Real dens=1.0, temp = 1.0, eint = 1.0;
     Real eint_ceiling = 1.0; Real deint = 0.0;
-    Real dTemp = 0.0; 
+    Real dTemp = 0.0;
     dens = w0(m,IDN,k,j,i);
     if (use_e) {
       temp = w0(m,IEN,k,j,i)/dens*gm1;
@@ -1198,7 +1198,7 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       if(temp>T_ceiling_) {
         eint_ceiling = T_ceiling_ * dens/gm1;
         deint = eint_ceiling - eint;
-        sum ++; 
+        sum ++;
         // Now update internal energy
         u0(m,IEN,k,j,i) = u0(m,IEN,k,j,i) + bta_time * deint;
       }
@@ -1208,7 +1208,7 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       if(temp>T_ceiling_) {
         dTemp = T_ceiling_ - temp;
         deint = dTemp*dens/gm1;
-        sum ++; 
+        sum ++;
         // Now update internal energy
         u0(m,IEN,k,j,i) = u0(m,IEN,k,j,i) + bta_time * deint;
       }
@@ -1261,9 +1261,9 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     int i = (idx - m*nkji - k*nji - j*nx1) + is;
     k += ks;
     j += js;
-    Real dens=1.0, temp = 1.0, eint = 1.0; 
+    Real dens=1.0, temp = 1.0, eint = 1.0;
     Real eint_new = 1.0; Real deint = 0.0;
-    Real dTemp = 0.0; 
+    Real dTemp = 0.0;
     dens = w0(m,IDN,k,j,i);
     if (use_e) {
       eint = w0(m,IEN,k,j,i);
@@ -1280,7 +1280,7 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         deint = eint_new - eint;
         // Now update internal energy
         u0(m,IEN,k,j,i) += deint;
-        sum ++; 
+        sum ++;
       }
     } else {
       temp = w0(m,ITM,k,j,i);
@@ -1297,7 +1297,7 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         deint = eint_new - eint;
         // Now update internal energy
         u0(m,IEN,k,j,i) += deint;
-        sum ++; 
+        sum ++;
       }
     }
   }, Kokkos::Sum<int>(nfloor_count));
@@ -1486,7 +1486,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     sum_this_mb.the_array[n] = 0.0;
   }
 
-  // The history variables added undergo an MPI_Reduce before writing the output. 
+  // The history variables added undergo an MPI_Reduce before writing the output.
   // Since we have already reduced the following variables, we shall only store them in the master processor.
 
   Kokkos::parallel_reduce("UserHistSums",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
@@ -1506,7 +1506,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     int nx3 = indcs.nx3;
     Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
     Real dz = size.d_view(m).dx3;
-    Real dA = size.d_view(m).dx1*size.d_view(m).dx2; 
+    Real dA = size.d_view(m).dx1*size.d_view(m).dx2;
 
     Real dens = w0(m,IDN,k,j,i);
     Real velx = w0(m,IVX,k,j,i);
@@ -1531,7 +1531,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     if (nscalars > 0){
       scalar_mass_fraction = w0(m,nfluid,k,j,i);
     }
-    
+
 
     array_sum::GlobalSum hvars;
     if (fabs(x3v-lxmax3) < 1e-6) {
