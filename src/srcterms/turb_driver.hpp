@@ -34,7 +34,7 @@ class TurbulenceDriver {
   // parameters of driving
   int nlow, nhigh, spect_form;
   int mode_count;
-  Real kpeak; 
+  Real kpeak;
   Real tcorr, dedt, tdriv_duration;
   Real expo, exp_prl, exp_prp;
   int driving_type, turb_flag;
@@ -42,6 +42,11 @@ class TurbulenceDriver {
   Real dt_turb_update,dt_turb_thresh;
   // Real t_last_update;
   int n_turb_updates_yet;
+
+  // spatially varying driving
+  Real x_turb_scale_height, y_turb_scale_height, z_turb_scale_height;
+  Real x_turb_center, y_turb_center, z_turb_center;
+
 
   // functions
   void IncludeInitializeModesTask(std::shared_ptr<TaskList> tl, TaskID start);
