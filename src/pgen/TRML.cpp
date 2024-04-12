@@ -462,6 +462,9 @@ void UserZBoundaryConditions(Mesh *pm) {
     Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
     Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
 
+    Real x3min_mesh = pm->mesh_size.x3min;
+    Real x3max_mesh = pm->mesh_size.x3max;
+
     Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
     KOKKOS_LAMBDA(const int &idx, Real &volpeak_, Real &mean_z_peak_, Real &mean_velz_peak_, Real &min_z_peak_, Real &max_z_peak_) {
       int m = (idx)/nkji;
@@ -508,9 +511,9 @@ void UserZBoundaryConditions(Mesh *pm) {
     MPI_Allreduce(MPI_IN_PLACE, &max_z_peak, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
   #endif
 
-      if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
-        std::cout << " vol_peak=" << vol_peak << std::endl;
-      }
+    if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+      std::cout << " vol_peak=" << vol_peak << std::endl;
+    }
     if(vol_peak > 0.){
       mean_z_peak = mean_z_peak/vol_peak;
       mean_velz_peak = mean_velz_peak/vol_peak;
@@ -540,13 +543,25 @@ void UserZBoundaryConditions(Mesh *pm) {
         std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
       }
       // Now perform the frame shift ()
-      par_for("velzframetracking", DevExeSpace(), 0, nmb1, ks-ng, ke+ng, js-ng, je+ng, is-ng, ie+ng,
+      par_for("velzframetracking", DevExeSpace(), 0, nmb1, ks, ke, js-ng, je+ng, is-ng, ie+ng,
       KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+
+
         w0_(m,IVZ,k,j,i) += vel_z_shift;
+
+        Real &x3min = size.d_view(m).x3min;
+        Real &x3max = size.d_view(m).x3max;
+        int nx3 = indcs.nx3;
+        Real x3vh = CellCenterX(k+1-ks, nx3, x3min, x3max);
+
+        if(x3vh >= x3max_mesh && k==ke){
+          for (int k1=0; k1<ng; ++k1) {
+            w0_(m,IVZ,ke+k1+1,j,i) += vel_z_shift;
+          }
+        }
       });
     }
   }
-
 
   // Now B-fields
   // Set x3-BCs on b0 and bcc0 if Meshblock face is at the edge of computational domain
@@ -1417,8 +1432,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (pmbp->pmhd != nullptr) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (pmbp->pmhd != nullptr) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nuser = 11;
-  if (nscalars>0) nuser = 13;
+  int nuser = 17;
+  if (nscalars>0) nuser = 19;
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -1437,12 +1452,17 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   pdata->label[7] = "Vol_cold ";
   pdata->label[8] = "Vysq_hot ";
   pdata->label[9] = "Vol_hot ";
+  pdata->label[10] = "tot_cool_rate ";
+  pdata->label[11] = "zmin_shear ";
+  pdata->label[12] = "zmax_shear ";
+  pdata->label[13] = "zmin_peak ";
+  pdata->label[14] = "zmax_peak ";
+  pdata->label[15] = "zmin_vy ";
+  pdata->label[16] = "zmax_vy ";
   if (nuser>0){
-    pdata->label[10] = "scalar_xmom ";
-    pdata->label[11] = "scalar_xener ";
-    pdata->label[12] = "tot_cool_rate ";
+    pdata->label[17] = "scalar_xmom ";
+    pdata->label[18] = "scalar_xener ";
   }
-  else pdata->label[10] = "tot_cool_rate ";
 
   EOS_Data &eos = (pmbp->pmhd != nullptr) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
@@ -1476,6 +1496,18 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   Real T_cold_hi = ptrml->T_cold_hi;
   Real T_hot_lo  = ptrml->T_hot_lo;
   Real T_hot_hi  = ptrml->T_hot_hi;
+  Real velocity  = ptrml->velocity;
+
+  Real min_z_peak = 10.0;
+  Real max_z_peak = -10.0;
+
+  Real min_z_shear = 10.0;
+  Real max_z_shear = -10.0;
+
+  Real min_z_vely = 10.0;
+  Real max_z_vely = -10.0;
+
+  auto force_ = pmbp->pturb->force;
 
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
@@ -1486,11 +1518,11 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     sum_this_mb.the_array[n] = 0.0;
   }
 
-  // The history variables added undergo an MPI_Reduce before writing the output.
-  // Since we have already reduced the following variables, we shall only store them in the master processor.
 
   Kokkos::parallel_reduce("UserHistSums",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum) {
+  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum,
+  Real &min_z_peak_, Real &max_z_peak_, Real &min_z_shear_, Real &max_z_shear_,
+  Real &min_z_vely_, Real &max_z_vely_) {
     // compute n,k,j,i indices of thread
     int m = (idx)/nkji;
     int k = (idx - m*nkji)/nji;
@@ -1545,6 +1577,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       hvars.the_array[3] = SQR(vely)*vol; // rms y velocity near T_peak
       hvars.the_array[4] = vol; // volume near T_peak
       hvars.the_array[5] = x3v*vol;// average height of gas near T_peak
+      min_z_peak_ = fmin(x3v,min_z_peak_);
+      max_z_peak_ = fmax(x3v,max_z_peak_);
     }
 
     if ((temp<T_cold_hi) && (temp>T_cold_lo)){
@@ -1558,25 +1592,77 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     }
 
     if (nscalars > 0){
-      hvars.the_array[10] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[11] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[17] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[18] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
-
-    // fill rest of the_array with zeros, if nhist < NHISTORY_VARIABLES
+    // fill rest of the_array with zeros
+    for (int n=10; n<17; ++n) {
+      hvars.the_array[n] = 0.0;
+    }
     for (int n=nuser; n<NREDUCTION_VARIABLES; ++n) {
       hvars.the_array[n] = 0.0;
     }
 
     // sum into parallel reduce
     mb_sum += hvars;
-  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb));
+
+    if (velx > -0.45 * velocity) {
+      min_z_shear_ = fmin(x3v,min_z_shear_); // minimum height of gas with v_x > -0.45 velocity
+    }
+
+    if (velx < 0.45 * velocity) {
+      max_z_shear_ = fmax(x3v,max_z_shear_); // maximum height of gas with v_x < 0.45 velocity
+    }
+
+    if (vely > 5e-2 * velocity){
+      min_z_vely_ = fmin(x3v, min_z_vely_);
+      max_z_vely_ = fmax(x3v, max_z_vely_);
+    }
+  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb),
+     Kokkos::Min<Real>(min_z_peak),
+     Kokkos::Max<Real>(max_z_peak),
+     Kokkos::Min<Real>(min_z_shear),
+     Kokkos::Max<Real>(max_z_shear),
+     Kokkos::Min<Real>(min_z_vely),
+     Kokkos::Max<Real>(max_z_vely));
+
+  #if MPI_PARALLEL_ENABLED
+  Real m_min[3] = {min_z_peak,min_z_shear,min_z_vely};
+  Real m_max[3] = {max_z_peak,max_z_shear,max_z_vely};
+  Real gm_min[3];
+  Real gm_max[3];
+  //MPI_Allreduce(MPI_IN_PLACE, &dtnew, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+  MPI_Allreduce(m_min, gm_min, 3, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+  MPI_Allreduce(m_max, gm_max, 3, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
+  min_z_peak  = gm_min[0];
+  min_z_shear = gm_min[1];
+  min_z_vely  = gm_min[2];
+  max_z_peak  = gm_max[0];
+  max_z_shear = gm_max[1];
+  max_z_vely  = gm_max[2];
+#endif
 
   // store data into hdata array
-  for (int n=0; n<nuser-1; ++n) {
+  for (int n=0; n<10; ++n) {
     pdata->hdata[n] = sum_this_mb.the_array[n];
   }
+  // The history variables added undergo an MPI_Reduce before writing the output.
+  // Since we have already reduced the following variables, we shall only store them in the master processor.
+  // For quantities that are already calculated in other parts of the code or which are maxima/minima,
+  // we store their values in the master processer, since the current history function can only perform
+  // a global sum
   if (global_variable::my_rank == 0){
-    pdata->hdata[nuser-1] = ptrml->tot_coolrate;
+    pdata->hdata[10] = ptrml->tot_coolrate;
+    pdata->hdata[11] = min_z_peak;
+    pdata->hdata[12] = max_z_peak;
+    pdata->hdata[13] = min_z_shear;
+    pdata->hdata[14] = max_z_shear;
+    pdata->hdata[15] = min_z_vely;
+    pdata->hdata[16] = max_z_vely;
+  }
+  if (nscalars > 0){
+    pdata->hdata[17] = sum_this_mb.the_array[17];
+    pdata->hdata[18] = sum_this_mb.the_array[18];
   }
   return;
 }
