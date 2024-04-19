@@ -152,8 +152,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->adjust_temp_floor = pin->GetOrAddBoolean("problem", "adjust_temp_floor", false);
   ptrml->T_floor           = T_cold * pin->GetOrAddReal("problem", "T_floor", 0.1);
 
-  ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/20.);
-  ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/20.);
+  ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/100.);
+  ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/100.);
   ptrml->T_cold_lo         = pow(10., std::log10(T_cold) + std::log10(density_contrast)/20.);
   ptrml->T_cold_hi         = pow(10., std::log10(T_cold) + 2 * std::log10(density_contrast)/20.);
   ptrml->T_hot_lo          = pow(10., std::log10(T_hot) - 2 * std::log10(density_contrast)/20.);
