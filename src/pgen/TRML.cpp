@@ -525,10 +525,10 @@ void UserZBoundaryConditions(Mesh *pm) {
       Real vel_z_shift = -mean_velz_peak;
       Real z_shift = vel_z_shift*pm->dt;
 
-      // If some gas goes too close to the bottom boundary we add a positive shift
-      if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
       // If some gas goes too close to the upper boundary we apply a negative shift
       if((max_z_peak+z_shift) > max_z_frame_tracking) z_shift = max_z_frame_tracking - max_z_peak;
+      // If some gas goes too close to the bottom boundary we add a positive shift
+      if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
 
       // Now update vel_z_shift after applying these conditions 
       vel_z_shift = z_shift/pm->dt;
