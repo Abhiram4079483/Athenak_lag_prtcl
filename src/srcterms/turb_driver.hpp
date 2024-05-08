@@ -34,10 +34,11 @@ class TurbulenceDriver {
   // parameters of driving
   int nlow, nhigh, spect_form;
   int mode_count;
-  Real kpeak; 
+  Real kpeak;
   Real tcorr, dedt, tdriv_duration;
   Real expo, exp_prl, exp_prp;
   int driving_type, turb_flag;
+  int min_kz_zero;
   Real sol_fraction; // To store fraction of energy in solenoidal modes
   Real dt_turb_update,dt_turb_thresh;
   // Real t_last_update;
