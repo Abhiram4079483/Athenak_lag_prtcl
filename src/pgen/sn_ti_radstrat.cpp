@@ -137,6 +137,7 @@ struct pgen_sn_ti {
 
   // Parameters for heating due to supernovae
   bool use_sn_heating;  // Switch on/off heating due to SN injection
+  bool sn_rand_vel;     // Switch on/off adding a random velocity to the supernova remnant during injection
   Real hrate_sn;        // heating rate by supernovae
   Real e_sn;            // energy injected by a supernova
   Real m_sn;            // mass injected by a supernova
@@ -359,6 +360,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
   psn_ti->ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
   psn_ti->use_sn_heating = pin->GetOrAddBoolean("problem","use_sn_heating", false);
+  psn_ti->sn_rand_vel = pin->GetOrAddBoolean("problem","sn_rand_vel", false);
   Real e_sn_cgs = pin->GetOrAddReal("problem","e_sn", 1.0e51);
   Real m_sn_sol = pin->GetOrAddReal("problem","m_sn", 1.0);
   psn_ti->e_sn = e_sn_cgs*pmbp->punit->erg();
@@ -2497,6 +2499,8 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real r_sn_slab;
   bool adjust_rsn_res = psn_ti->adjust_rsn_res;
   Real rad_rsn_res = psn_ti->rad_rsn_res;
+  bool sn_rand_vel = psn_ti->sn_rand_vel;
+  Real sig_v_stellar = psn_ti->sig_v_stellar;
 
   int bins_heat = psn_ti->bins_heat;
   Real logr0 = psn_ti->logr_heat;
@@ -2516,6 +2520,9 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   // Variables for storing the locations of supernovae
   DualArray1D<Real> xcenter_sn;
   Kokkos::realloc(xcenter_sn, 3);
+  // Variables for storing the random initial velocity of supernovae
+  DualArray1D<Real> vel_sn;
+  Kokkos::realloc(vel_sn, 3);
 
   // auto &mstar_enclosed = psn_ti->mstar_enclosed;
 
@@ -2563,16 +2570,21 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
       // the uniform random number generator 
       
       auto xcenter_sn_ = xcenter_sn;
+      auto vel_sn_ = vel_sn;
       for(int i_sn = 0; i_sn < n_sn; i_sn ++)
       {
         Real xrand_array[3];
+        // Assign the a random initial velocity to the remnants
+        Real vel_rand_array[3];
         if (global_variable::my_rank == 0){
           for (int dirn = 0; dirn < 3; dirn++){
             xrand_array[dirn] = Ran2((int64_t*)&seed_sn_);
+            vel_rand_array[dirn] = RanGaussian((int64_t*)&seed_sn_);
           }
         }
   #if MPI_PARALLEL_ENABLED
         MPI_Bcast(xrand_array, 3, MPI_ATHENA_REAL, 0, MPI_COMM_WORLD);
+        MPI_Bcast(vel_rand_array, 3, MPI_ATHENA_REAL, 0, MPI_COMM_WORLD);
   #endif
         Real rad_sn   = xrand_array[0]*(rad_slab_upp - rad_slab_low) + rad_slab_low;
         Real theta_sn = acos(1-2.0*xrand_array[1]);
@@ -2580,14 +2592,24 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
         xcenter_sn_.h_view(0) = rad_sn*sin(theta_sn)*cos(phi_sn); 
         xcenter_sn_.h_view(1) = rad_sn*sin(theta_sn)*sin(phi_sn);
         xcenter_sn_.h_view(2) = rad_sn*cos(theta_sn);
+
+        vel_sn_.h_view(0) = sig_v_stellar*vel_rand_array[0]; 
+        vel_sn_.h_view(1) = sig_v_stellar*vel_rand_array[1];
+        vel_sn_.h_view(2) = sig_v_stellar*vel_rand_array[2];
       // Write SN locations into this data file
         if (global_variable::my_rank == 0 && pm->ncycle % psn_ti->ndiag == 0 && beta>0.99) {
           std :: cout << std::scientific << "rad_sn, " << rad_sn << std :: endl;
           std :: cout << std::scientific << "xcenter_sn, " << pm->time << ", " << xcenter_sn_.h_view(0) << 
           ", " << xcenter_sn_.h_view(1) << ", " << xcenter_sn_.h_view(2) << "\n";
+          if(sn_rand_vel){
+            std :: cout << std::scientific << "vel_sn, " << vel_sn_.h_view(0) << 
+            ", " << vel_sn_.h_view(1) << ", " << vel_sn_.h_view(2) << "\n";
+          }
         }
         xcenter_sn_.template modify<HostMemSpace>();
         xcenter_sn_.template sync<DevExeSpace>();
+        vel_sn_.template modify<HostMemSpace>();
+        vel_sn_.template sync<DevExeSpace>();
         // std::cout << "random locations of supernovae generated" << std::endl;
 
         auto m_sn = psn_ti->m_sn*beta;
@@ -2786,6 +2808,11 @@ void AddSNHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
             Real deint_inj_per_cell = e_sn /totvol;
             u0(m,IDN,k,j,i) += dmass_inj_per_cell;
             u0(m,IEN,k,j,i) += deint_inj_per_cell;
+            if(sn_rand_vel){
+              u0(m,IM1,k,j,i) += dmass_inj_per_cell*vel_sn_.d_view(0);
+              u0(m,IM2,k,j,i) += dmass_inj_per_cell*vel_sn_.d_view(1);
+              u0(m,IM3,k,j,i) += dmass_inj_per_cell*vel_sn_.d_view(2);
+            }
             // u0(m,IEN,k,j,i) += deint_inj_per_cell + dmass_inj_per_cell*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
             // Add passive scalar into regions where SN are injected
             if(nscalars>1){
