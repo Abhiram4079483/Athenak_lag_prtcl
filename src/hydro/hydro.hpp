@@ -117,6 +117,8 @@ class Hydro {
   TaskStatus ClearSend(Driver *d, int stage);
   TaskStatus ClearRecv(Driver *d, int stage);  // also in Driver::Initialize
 
+  TaskStatus Hydro::WorkInLoop(Driver *pdrive, int stage);
+
   // CalculateFluxes function templated over Riemann Solvers
   template <Hydro_RSolver T>
   void CalculateFluxes(Driver *d, int stage);
