@@ -1055,7 +1055,6 @@ void FrameTracking(Mesh *pm) {
   int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
   int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
   int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
-  int &ng = indcs.ng;
   int n1 = indcs.nx1 + 2*ng;
   int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
   int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
@@ -1067,8 +1066,8 @@ void FrameTracking(Mesh *pm) {
   Real cfl_no = pm->cfl_no;
   EOS_Data &eos = (pmbp->pmhd != nullptr) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;;
-  Real use_e = eos_data.use_e;
-  Real gamma = eos_data.gamma;
+  Real use_e = eos.use_e;
+  Real gamma = eos.gamma;
   Real gm1 = gamma - 1.0;
 
   Real T_peak = ptrml->T_peak;
