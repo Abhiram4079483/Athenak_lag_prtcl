@@ -22,6 +22,7 @@
 #include "coordinates/cell_locations.hpp"
 #include "eos/eos.hpp"
 #include "eos/ideal_c2p_hyd.hpp"
+#include "eos/ideal_c2p_mhd.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "pgen.hpp"
@@ -386,6 +387,11 @@ void UserZBoundaryConditions(Mesh *pm) {
   Real min_dens = std::numeric_limits<Real>::max();
   Real max_temp = std::numeric_limits<Real>::min();
 
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+
+  auto gm1 = eos.gamma - 1.0;
+  Real use_e = eos.use_e;
+
   // x3-Boundary
   // ConsToPrim over all x3 ghost zones *and* at the innermost/outermost x3-active zones
   // of Meshblocks, even if Meshblock face is not at the edge of computational domain
@@ -403,20 +409,18 @@ void UserZBoundaryConditions(Mesh *pm) {
         << "Should be either hydro or MHD setup" << std::endl;
     std::exit(EXIT_FAILURE);
   }
-  auto gm1 = eos.gamma - 1.0;
-  Real use_e = eos.use_e;
 
   par_for("userBC_x3", DevExeSpace(),0,(nmb-1),0,(nvar-1),0,(n2-1),0,(n1-1),
   KOKKOS_LAMBDA(int m, int n, int j, int i) {
     if (mb_bcs.d_view(m,BoundaryFace::inner_x3) == BoundaryFlag::user) {
       for (int k=0; k<ng; ++k) {
         // noinflow at inner x3 BC
-        if (n==(IVZ)){
-          w0_(m,n,ks-k-1,j,i) = 0.0;
-        }
-        else {
-          w0_(m,n,ks-k-1,j,i) = w0_(m,n,ks,j,i);
-        }
+        // if (n==(IVZ)){
+        //   w0_(m,n,ks-k-1,j,i) = 0.0;
+        // }
+        // else {
+        w0_(m,n,ks-k-1,j,i) = w0_(m,n,ks,j,i);
+        // }
       }
     }
     if (mb_bcs.d_view(m,BoundaryFace::outer_x3) == BoundaryFlag::user) {
@@ -441,127 +445,6 @@ void UserZBoundaryConditions(Mesh *pm) {
       }
     }
   });
-
-  // Perform a Galilean shift such that the interface stays close to the center and does not interact with the boundaries.
-  // Now implement frame tracking for the mixing layer
-
-  if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) {
-
-    Real T_peak = ptrml->T_peak;
-    Real T_peak_lo = ptrml->T_peak_lo;
-    Real T_peak_hi = ptrml->T_peak_hi;
-
-    Real vol_peak = 0.0;
-    Real mean_z_peak = 0.0;
-    Real mean_velz_peak = 0.0;
-    Real min_z_peak = pm->mesh_size.x3max;
-    Real max_z_peak = pm->mesh_size.x3min;
-
-    Real max_z_frame_tracking = ptrml->max_z_frame_tracking; // Maximum allowed z-value of gas near T_peak
-    Real min_z_frame_tracking = ptrml->min_z_frame_tracking; // Minimum allowed z-value of gas near T_peak
-    Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
-    Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
-
-    Real x3min_mesh = pm->mesh_size.x3min;
-    Real x3max_mesh = pm->mesh_size.x3max;
-
-    Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-    KOKKOS_LAMBDA(const int &idx, Real &volpeak_, Real &mean_z_peak_, Real &mean_velz_peak_, Real &min_z_peak_, Real &max_z_peak_) {
-      int m = (idx)/nkji;
-      int k = (idx - m*nkji)/nji;
-      int j = (idx - m*nkji - k*nji)/nx1;
-      int i = (idx - m*nkji - k*nji - j*nx1) + is;
-      k += ks;
-      j += js;
-      Real dens=1.0, temp = 1.0, eint = 1.0;
-      dens = w0_(m,IDN,k,j,i);
-      Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-      if (use_e) {
-        temp = w0_(m,IEN,k,j,i)/dens*gm1;
-        eint = w0_(m,IEN,k,j,i);
-      } else {
-        temp = w0_(m,ITM,k,j,i);
-        eint = w0_(m,ITM,k,j,i)*dens/gm1;
-      }
-      Real pres = eint*gm1;
-
-      Real &x3min = size.d_view(m).x3min;
-      Real &x3max = size.d_view(m).x3max;
-      int nx3 = indcs.nx3;
-      Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-      if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-        volpeak_ += dvol;
-        mean_z_peak_ += x3v*dvol;
-        mean_velz_peak_ += w0_(m,IVZ,k,j,i)*dvol;
-        min_z_peak_ = fmin(x3v,min_z_peak_);
-        max_z_peak_ = fmax(x3v,max_z_peak_);
-      }
-      
-    }, Kokkos::Sum<Real>(vol_peak), 
-      Kokkos::Sum<Real>(mean_z_peak),
-      Kokkos::Sum<Real>(mean_velz_peak),
-      Kokkos::Min<Real>(min_z_peak),
-      Kokkos::Max<Real>(max_z_peak));
-  #if MPI_PARALLEL_ENABLED
-    MPI_Allreduce(MPI_IN_PLACE, &vol_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-    MPI_Allreduce(MPI_IN_PLACE, &mean_z_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-    MPI_Allreduce(MPI_IN_PLACE, &mean_velz_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-    MPI_Allreduce(MPI_IN_PLACE, &min_z_peak, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
-    MPI_Allreduce(MPI_IN_PLACE, &max_z_peak, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
-  #endif
-
-    if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
-      std::cout << " vol_peak=" << vol_peak << std::endl;
-    }
-    if(vol_peak > 0.){
-      mean_z_peak = mean_z_peak/vol_peak;
-      mean_velz_peak = mean_velz_peak/vol_peak;
-
-      // First we try to maintain the mean z near the intial value
-      // Real z_shift = mean_z_frame_tracking - mean_z_peak;
-
-      // First we try to maintain the mean velz of gas at T_peak close to zero
-      Real vel_z_shift = -mean_velz_peak;
-      Real z_shift = vel_z_shift*pm->dt;
-
-      // If some gas goes too close to the upper boundary we apply a negative shift
-      if((max_z_peak+z_shift) > max_z_frame_tracking) z_shift = max_z_frame_tracking - max_z_peak;
-      // If some gas goes too close to the bottom boundary we add a positive shift
-      if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
-
-      // Now update vel_z_shift after applying these conditions 
-      vel_z_shift = z_shift/pm->dt;
-      // We set a maximum velocity that the frame-tracking can impart
-      if(fabs(vel_z_shift) > fabs(max_vz_frame_tracking)) vel_z_shift = vel_z_shift * fabs(max_vz_frame_tracking/vel_z_shift);
-
-      if (global_variable::my_rank == 0) {
-        std::cout << " mean_z_peak=" << mean_z_peak << std::endl;
-        std::cout << " mean_velz_peak=" << mean_velz_peak << std::endl;
-        std::cout << " min_z_peak=" << min_z_peak << std::endl;
-        std::cout << " max_z_peak=" << max_z_peak << std::endl;
-        std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
-      }
-      // Now perform the frame shift ()
-      par_for("velzframetracking", DevExeSpace(), 0, nmb1, ks, ke, js-ng, je+ng, is-ng, ie+ng,
-      KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
-
-
-        w0_(m,IVZ,k,j,i) += vel_z_shift;
-
-        Real &x3min = size.d_view(m).x3min;
-        Real &x3max = size.d_view(m).x3max;
-        int nx3 = indcs.nx3;
-        Real x3vh = CellCenterX(k+1-ks, nx3, x3min, x3max);
-
-        if(x3vh >= x3max_mesh && k==ke){
-          for (int k1=0; k1<ng; ++k1) {
-            w0_(m,IVZ,ke+k1+1,j,i) += vel_z_shift;
-          }
-        }
-      });
-    }
-  }
 
   // Now B-fields
   // Set x3-BCs on b0 and bcc0 if Meshblock face is at the edge of computational domain
@@ -607,7 +490,7 @@ void UserZBoundaryConditions(Mesh *pm) {
       }
     });
   }
-  // PrimToCons on x3 ghost zones
+  // PrimToCons on x3 ghost zones 
   if (pmbp->phydro != nullptr) {
     pmbp->phydro->peos->PrimToCons(w0_,u0_,0,(n1-1),0,(n2-1),ks-ng,ks-1);
     pmbp->phydro->peos->PrimToCons(w0_,u0_,0,(n1-1),0,(n2-1),ke+1,ke+ng);
@@ -616,6 +499,135 @@ void UserZBoundaryConditions(Mesh *pm) {
     pmbp->pmhd->peos->PrimToCons(w0_,bcc0_,u0_,0,(n1-1),0,(n2-1),ks-ng,ks-1);
     pmbp->pmhd->peos->PrimToCons(w0_,bcc0_,u0_,0,(n1-1),0,(n2-1),ke+1,ke+ng);
   }
+
+  // Now implement frame tracking for the mixing layer
+  // Perform a Galilean shift such that the interface stays close to the center and does not interact with the boundaries.
+
+  if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) {
+
+    // if (pmbp->phydro != nullptr) {
+    //   pmbp->phydro->peos->ConsToPrim(u0_,w0_,false,0,(n1-1),0,(n2-1),0,(n3-1));
+    // } else if (pmbp->pmhd != nullptr) {
+    //   auto &b0 = pmbp->pmhd->b0;
+    //   auto &bcc = pmbp->pmhd->bcc0;
+    //   pmbp->pmhd->peos->ConsToPrim(u0_,b0,w0_,bcc,false,0,(n1-1),0,(n2-1),0,(n3-1));
+    // }
+    Real T_peak = ptrml->T_peak;
+    Real T_peak_lo = ptrml->T_peak_lo;
+    Real T_peak_hi = ptrml->T_peak_hi;
+
+    Real mass_peak = 0.0;
+    Real mean_z_peak = 0.0;
+    Real mean_velz_peak = 0.0;
+    Real min_z_peak = pm->mesh_size.x3max;
+    Real max_z_peak = pm->mesh_size.x3min;
+
+    Real max_z_frame_tracking = ptrml->max_z_frame_tracking; // Maximum allowed z-value of gas near T_peak
+    Real min_z_frame_tracking = ptrml->min_z_frame_tracking; // Minimum allowed z-value of gas near T_peak
+    Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
+    Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
+
+    Real x3min_mesh = pm->mesh_size.x3min;
+    Real x3max_mesh = pm->mesh_size.x3max;
+
+    Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &masspeak_, Real &mean_z_peak_, Real &mean_velz_peak_, Real &min_z_peak_, Real &max_z_peak_) {
+      int m = (idx)/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is;
+      k += ks;
+      j += js;
+      Real dens=1.0, temp = 1.0, eint = 1.0;
+      dens = w0_(m,IDN,k,j,i);
+      Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      if (use_e) {
+        temp = w0_(m,IEN,k,j,i)/dens*gm1;
+        eint = w0_(m,IEN,k,j,i);
+      } else {
+        temp = w0_(m,ITM,k,j,i);
+        eint = w0_(m,ITM,k,j,i)*dens/gm1;
+      }
+      Real pres = eint*gm1;
+
+      Real &x3min = size.d_view(m).x3min;
+      Real &x3max = size.d_view(m).x3max;
+      int nx3 = indcs.nx3;
+      Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+      if ((temp<T_peak_hi) && (temp>T_peak_lo)){
+        masspeak_ += dens*dvol;
+        mean_z_peak_ += x3v*dens*dvol;
+        mean_velz_peak_ += w0_(m,IVZ,k,j,i)*dens*dvol;
+        min_z_peak_ = fmin(x3v,min_z_peak_);
+        max_z_peak_ = fmax(x3v,max_z_peak_);
+      }
+      
+    }, Kokkos::Sum<Real>(mass_peak), 
+      Kokkos::Sum<Real>(mean_z_peak),
+      Kokkos::Sum<Real>(mean_velz_peak),
+      Kokkos::Min<Real>(min_z_peak),
+      Kokkos::Max<Real>(max_z_peak));
+  #if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &mass_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &mean_z_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &mean_velz_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &min_z_peak, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &max_z_peak, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
+  #endif
+
+    if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+      std::cout << " mass_peak=" << mass_peak << std::endl;
+    }
+    if(mass_peak > 0.){
+      mean_z_peak = mean_z_peak/mass_peak;
+      mean_velz_peak = mean_velz_peak/mass_peak;
+
+      // First we try to maintain the mean z near the intial value
+      // Real z_shift = mean_z_frame_tracking - mean_z_peak;
+
+      // First we try to maintain the mean velz of gas at T_peak close to zero
+      Real vel_z_shift = -mean_velz_peak;
+      Real z_shift = vel_z_shift*pm->dt;
+
+      // If some gas goes too close to the upper boundary we apply a negative shift
+      if((max_z_peak+z_shift) > max_z_frame_tracking) z_shift = max_z_frame_tracking - max_z_peak;
+      // If some gas goes too close to the bottom boundary we add a positive shift
+      if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
+
+      // Now update vel_z_shift after applying these conditions 
+      vel_z_shift = z_shift/pm->dt;
+      // We set a maximum velocity that the frame-tracking can impart
+      if(fabs(vel_z_shift) > fabs(max_vz_frame_tracking)) vel_z_shift = vel_z_shift * fabs(max_vz_frame_tracking/vel_z_shift);
+
+      if (global_variable::my_rank == 0) {
+        std::cout << " mean_z_peak=" << mean_z_peak << std::endl;
+        std::cout << " mean_velz_peak=" << mean_velz_peak << std::endl;
+        std::cout << " min_z_peak=" << min_z_peak << std::endl;
+        std::cout << " max_z_peak=" << max_z_peak << std::endl;
+        std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
+      }
+      // Now perform the frame shift ()
+      par_for("velzframetracking", DevExeSpace(), 0, nmb1, ks-ng, ke+ng, js-ng, je+ng, is-ng, ie+ng,
+      KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+        Real dmomx3 = w0_(m,IDN,k,j,i)*vel_z_shift;
+        Real kin_energy_old = 0.5*w0_(m,IDN,k,j,i)*(SQR(w0_(m,IVX,k,j,i))+SQR(w0_(m,IVY,k,j,i))+SQR(w0_(m,IVZ,k,j,i)));
+        Real kin_energy_new = 0.5*w0_(m,IDN,k,j,i)*(SQR(w0_(m,IVX,k,j,i))+SQR(w0_(m,IVY,k,j,i))+SQR(w0_(m,IVZ,k,j,i) + vel_z_shift));
+        Real denergy = kin_energy_new - kin_energy_old;
+        w0_(m,IVZ,k,j,i) += vel_z_shift;
+        u0_(m,IM3,k,j,i) += dmomx3;
+        u0_(m,IEN,k,j,i) += denergy;
+      });
+    }
+    // Now PrimToCons 
+    // if (pmbp->phydro != nullptr) {
+    //   pmbp->phydro->peos->PrimToCons(w0_,u0_,0,(n1-1),0,(n2-1),0,(n3-1));
+    // } else if (pmbp->pmhd != nullptr) {
+    //   auto &bcc0_ = pmbp->pmhd->bcc0;
+    //   pmbp->pmhd->peos->PrimToCons(w0_,bcc0_,u0_,0,(n1-1),0,(n2-1),0,(n3-1));
+    // }
+  }
+
 }
 
 //----------------------------------------------------------------------------------------
@@ -718,7 +730,7 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
   if (pm->time > ptrml->t_cool_start) {
     AddCoolingHeating(pm,bdt,u0,w0,eos_data);
   }
-  // if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start) FrameTracking(pm,bdt,u0,w0,eos_data);
+  // if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) FrameTracking(pm,bdt,u0,w0,eos_data);
   if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
     Diagnostic(pm,bdt,u0,w0,eos_data);
   }
@@ -1060,7 +1072,7 @@ void FrameTracking(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
 
-  Real vol_peak = 0.0;
+  Real mass_peak = 0.0;
   Real mean_z_peak = 0.0;
   Real mean_velz_peak = 0.0;
   Real min_z_peak = pm->mesh_size.x3max;
@@ -1071,9 +1083,11 @@ void FrameTracking(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
   Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
 
-  Real net_cool=0.0, net_heat=0.0;
+  Real x3min_mesh = pm->mesh_size.x3min;
+  Real x3max_mesh = pm->mesh_size.x3max;
+
   Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  KOKKOS_LAMBDA(const int &idx, Real &volpeak_, Real &mean_z_peak_, Real &mean_velz_peak_, Real &min_z_peak_, Real &max_z_peak_) {
+  KOKKOS_LAMBDA(const int &idx, Real &masspeak_, Real &mean_z_peak_, Real &mean_velz_peak_, Real &min_z_peak_, Real &max_z_peak_) {
     int m = (idx)/nkji;
     int k = (idx - m*nkji)/nji;
     int j = (idx - m*nkji - k*nji)/nx1;
@@ -1098,35 +1112,32 @@ void FrameTracking(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-      volpeak_ += dvol;
-      mean_z_peak_ += x3v*dvol;
-      mean_velz_peak_ += w0(m,IVZ,k,j,i)*dvol;
+      masspeak_ += dens*dvol;
+      mean_z_peak_ += x3v*dens*dvol;
+      mean_velz_peak_ += w0(m,IVZ,k,j,i)*dens*dvol;
       min_z_peak_ = fmin(x3v,min_z_peak_);
       max_z_peak_ = fmax(x3v,max_z_peak_);
     }
-
-
     
-    
-  }, Kokkos::Sum<Real>(vol_peak), 
-     Kokkos::Sum<Real>(mean_z_peak),
-     Kokkos::Sum<Real>(mean_velz_peak),
-     Kokkos::Min<Real>(min_z_peak),
-     Kokkos::Max<Real>(max_z_peak));
+  }, Kokkos::Sum<Real>(mass_peak), 
+    Kokkos::Sum<Real>(mean_z_peak),
+    Kokkos::Sum<Real>(mean_velz_peak),
+    Kokkos::Min<Real>(min_z_peak),
+    Kokkos::Max<Real>(max_z_peak));
 #if MPI_PARALLEL_ENABLED
-  MPI_Allreduce(MPI_IN_PLACE, &vol_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &mass_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &mean_z_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &mean_velz_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &min_z_peak, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(MPI_IN_PLACE, &max_z_peak, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
 #endif
 
-    if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0 && bta_time > 0.99) {
-      std::cout << " vol_peak=" << vol_peak << std::endl;
-    }
-  if(vol_peak > 0.){
-    mean_z_peak = mean_z_peak/vol_peak;
-    mean_velz_peak = mean_velz_peak/vol_peak;
+  if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    std::cout << " mass_peak=" << mass_peak << std::endl;
+  }
+  if(mass_peak > 0.){
+    mean_z_peak = mean_z_peak/mass_peak;
+    mean_velz_peak = mean_velz_peak/mass_peak;
 
     // First we try to maintain the mean z near the intial value
     // Real z_shift = mean_z_frame_tracking - mean_z_peak;
@@ -1135,13 +1146,10 @@ void FrameTracking(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real vel_z_shift = -mean_velz_peak;
     Real z_shift = vel_z_shift*pm->dt;
 
-
-
-
-    // If some gas goes too close to the bottom boundary we add a positive shift
-    if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
     // If some gas goes too close to the upper boundary we apply a negative shift
     if((max_z_peak+z_shift) > max_z_frame_tracking) z_shift = max_z_frame_tracking - max_z_peak;
+    // If some gas goes too close to the bottom boundary we add a positive shift
+    if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
 
     // Now update vel_z_shift after applying these conditions 
     vel_z_shift = z_shift/pm->dt;
@@ -1149,20 +1157,18 @@ void FrameTracking(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     if(fabs(vel_z_shift) > fabs(max_vz_frame_tracking)) vel_z_shift = vel_z_shift * fabs(max_vz_frame_tracking/vel_z_shift);
 
     if (global_variable::my_rank == 0) {
-      if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
-        std::cout << " mean_z_peak=" << mean_z_peak << std::endl;
-        std::cout << " mean_velz_peak=" << mean_velz_peak << std::endl;
-        std::cout << " min_z_peak=" << min_z_peak << std::endl;
-        std::cout << " max_z_peak=" << max_z_peak << std::endl;
-        std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
-      }
+      std::cout << " mean_z_peak=" << mean_z_peak << std::endl;
+      std::cout << " mean_velz_peak=" << mean_velz_peak << std::endl;
+      std::cout << " min_z_peak=" << min_z_peak << std::endl;
+      std::cout << " max_z_peak=" << max_z_peak << std::endl;
+      std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
     }
     // Now perform the frame shift ()
     par_for("velzframetracking", DevExeSpace(), 0, nmb1, ks-ng, ke+ng, js-ng, je+ng, is-ng, ie+ng,
     KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
       Real dmomx3 = w0(m,IDN,k,j,i)*vel_z_shift;
-      Real kin_energy_old = w0(m,IDN,k,j,i)*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
-      Real kin_energy_new = w0(m,IDN,k,j,i)*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i) + vel_z_shift));
+      Real kin_energy_old = 0.5*w0(m,IDN,k,j,i)*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+      Real kin_energy_new = 0.5*w0(m,IDN,k,j,i)*(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i) + vel_z_shift));
       Real denergy = kin_energy_new - kin_energy_old;
       u0(m,IM3,k,j,i) += dmomx3;
       u0(m,IEN,k,j,i) += denergy;
