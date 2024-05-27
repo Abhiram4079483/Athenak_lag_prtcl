@@ -44,6 +44,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
 
   user_srcs = pin->GetOrAddBoolean("problem","user_srcs",false);
   user_dt   = pin->GetOrAddBoolean("problem","user_dt",false);
+  user_work_in_loop   = pin->GetOrAddBoolean("problem","user_work_in_loop",false);
   user_hist = pin->GetOrAddBoolean("problem","user_hist",false);
 
 #if USER_PROBLEM_ENABLED
@@ -150,6 +151,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   user_srcs = pin->GetOrAddBoolean("problem","user_srcs",false);
   user_hist = pin->GetOrAddBoolean("problem","user_hist",false);
   user_dt = pin->GetOrAddBoolean("problem","user_dt",false);
+  user_work_in_loop = pin->GetOrAddBoolean("problem","user_work_in_loop",false);
 
   // get spatial dimensions of arrays, including ghost zones
   auto &indcs = pm->pmb_pack->pmesh->mb_indcs;

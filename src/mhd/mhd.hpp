@@ -64,6 +64,7 @@ struct MHDTaskIDs {
   TaskID newdt;
   TaskID csend;
   TaskID crecv;
+  TaskID workinloop;
 };
 
 namespace mhd {
