@@ -50,6 +50,7 @@ struct HydroTaskIDs {
   TaskID newdt;
   TaskID csend;
   TaskID crecv;
+  TaskID workinloop;
 };
 
 namespace hydro {
