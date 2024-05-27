@@ -322,7 +322,7 @@ TaskStatus Hydro::WorkInLoop(Driver *pdrive, int stage) {
   if (pmy_pack->pmesh->pgen->user_work_in_loop) {
     (pmy_pack->pmesh->pgen->user_work_in_loop_func)(pmy_pack->pmesh);
   }
-  return TaskStatus tstat = TaskStatus::complete;
+  return TaskStatus::complete;
 }
 
 } // namespace hydro
