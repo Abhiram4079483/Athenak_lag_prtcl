@@ -92,6 +92,7 @@ void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                 const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
+void UserWorkInLoop(Mesh *pm);
 void FrameTracking(Mesh *pm);
 void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
@@ -109,7 +110,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   user_hist_func = UserHistOutput;
   user_bcs_func = UserZBoundaryConditions;
   user_time_step_func = UserTimeStep;
-  user_work_in_loop_func = FrameTracking;
+  user_work_in_loop_func = UserWorkInLoop;
   user_ref_func= UserRefine;
   pgen_final_func = TRMLFinalWork;
   MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
@@ -1044,10 +1045,19 @@ void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   return;
 }
 
+
 // ----------------------------------------------------------------------------------------
-// ! \fn void SourceTerms::FrameTracking()
+// ! \fn void UserWorkInLoop()
+// ! \brief Function called in hydro or mhd tasks in "after_timeintegrator" stage
+void UserWorkInLoop(Mesh *pm) {
+  // Frame tracking
+  if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) FrameTracking(pm);
+}
+
+// ----------------------------------------------------------------------------------------
+// ! \fn void UserWorkInLoop::FrameTracking()
 // ! \brief Add z-momentum such that the interface stays close to the center and does not interact with the boundaries.
-// NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
+
 void FrameTracking(Mesh *pm) {
   MeshBlockPack *pmbp = pm->pmb_pack;
   auto &indcs = pm->mb_indcs;
