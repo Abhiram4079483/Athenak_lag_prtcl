@@ -67,7 +67,7 @@ void Hydro::AssembleHydroTasks(std::map<std::string, std::shared_ptr<TaskList>> 
   // task list anyways to catch potential bugs in MPI communication logic
   id.crecv = tl["after_stagen"]->AddTask(&Hydro::ClearRecv, this, id.csend);
   // workinloop function updates variables after the time-integrator 
-  id.workinloop = tl["after_timeintegrator"]->AddTask(&Hydro::WorkInLoop, this, id.crecv);
+  id.workinloop = tl["after_timeintegrator"]->AddTask(&Hydro::WorkInLoop, this, none);
   return;
 }
 

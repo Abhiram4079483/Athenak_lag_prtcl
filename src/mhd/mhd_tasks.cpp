@@ -66,7 +66,7 @@ void MHD::AssembleMHDTasks(std::map<std::string, std::shared_ptr<TaskList>> tl) 
   // task list anyways to catch potential bugs in MPI communication logic
   id.crecv = tl["after_stagen"]->AddTask(&MHD::ClearRecv, this, id.csend);
   // workinloop function updates variables after the time-integrator 
-  id.workinloop = tl["after_timeintegrator"]->AddTask(&MHD::WorkInLoop, this, id.crecv);
+  id.workinloop = tl["after_timeintegrator"]->AddTask(&MHD::WorkInLoop, this, none);
 
   return;
 }
