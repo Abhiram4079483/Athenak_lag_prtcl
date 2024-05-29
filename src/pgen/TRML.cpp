@@ -55,6 +55,9 @@ struct pgen_trml {
   Real beta_lo, beta_hi, alpha_heat, heat_coefficient;
   Real dt_cutoff, cfl_cool;
   Real smoothing_thickness, z_interface;
+  // Temperature limits for frame tracking
+  Real T_ft_lo, T_ft_hi;
+
 
   // for refinement
   Real density_ratio_threshold;
@@ -75,8 +78,10 @@ struct pgen_trml {
   Real tot_mass;        // store the total mass in the simulation domain
   Real tot_coolrate;    // store the total cooling rate in the simulation domain
   bool use_frame_tracking; // switch on/off frame tracking so that gas close to T_peak stays close to the center
-  Real max_z_frame_tracking; // Maximum allowed z-value of gas near T_peak
-  Real min_z_frame_tracking; // Minimum allowed z-value of gas near T_peak
+  bool ft_use_uppzlim;  // use upper z-limit for frame tracking
+  Real ft_uppzlim;      // upper z-limit for frame tracked gas
+  bool ft_use_lowzlim;  // use lower z-limit for frame tracking
+  Real ft_lowzlim;      // lower z-limit for frame tracked gas
   Real max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
   Real t_frame_tracking_start; // time after which we switch on frame-tracking
   int n_frame_track; // Perform the frame-tracking Galilean shift every n_frame_track time steps
@@ -88,8 +93,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm);
 void UserRefine(MeshBlockPack* pmbp);
 void UserZBoundaryConditions(Mesh *pm);
 void UserTimeStep(Mesh *pm);
-void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
-                const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
+void Diagnostic(Mesh *pm);
 void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void UserWorkInLoop(Mesh *pm);
@@ -154,12 +158,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->adjust_temp_floor = pin->GetOrAddBoolean("problem", "adjust_temp_floor", false);
   ptrml->T_floor           = T_cold * pin->GetOrAddReal("problem", "T_floor", 0.1);
 
-  ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/100.);
-  ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/100.);
+  ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/20.);
+  ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/20.);
   ptrml->T_cold_lo         = pow(10., std::log10(T_cold) + std::log10(density_contrast)/20.);
   ptrml->T_cold_hi         = pow(10., std::log10(T_cold) + 2 * std::log10(density_contrast)/20.);
   ptrml->T_hot_lo          = pow(10., std::log10(T_hot) - 2 * std::log10(density_contrast)/20.);
   ptrml->T_hot_hi          = pow(10., std::log10(T_hot) - std::log10(density_contrast)/20.);
+
   Real beta_lo            = pin->GetReal("problem", "beta_lo");
   ptrml->beta_lo           = beta_lo;
   Real beta_hi            = pin->GetReal("problem", "beta_hi");
@@ -200,11 +205,17 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
 
   ptrml->use_frame_tracking = pin->GetOrAddBoolean("problem","use_frame_tracking", false); // switch on/off frame tracking so that gas close to T_peak stays close to the center
-  ptrml->max_z_frame_tracking = pin->GetOrAddReal("problem","max_z_frame_tracking", z_interface+0.8*(lz_max-z_interface)); // Maximum allowed z-value of gas near T_peak
-  ptrml->min_z_frame_tracking = pin->GetOrAddReal("problem","min_z_frame_tracking", lz_min+0.2*(z_interface-lz_min)); // Minimum allowed z-value of gas near T_peak
   ptrml->max_vz_frame_tracking = pin->GetOrAddReal("problem","max_vz_frame_tracking", 0.1*velocity); // Maximum velocity that we impart to the domain during frame-tracking
   ptrml->t_frame_tracking_start = pin->GetOrAddReal("problem","t_frame_tracking_start", ptrml->t_cool_start); // time after which we switch on frame-tracking
   ptrml->n_frame_track = pin->GetOrAddInteger("problem","n_frame_track", 20); // perform frame-tracking every n_frame_track time steps
+  // Temperature limits for frame tracking
+  ptrml->T_ft_lo           = pin->GetOrAddReal("problem", "T_ft_lo", T_cold); 
+  ptrml->T_ft_hi           = pin->GetOrAddReal("problem", "T_ft_hi", ptrml->T_peak_hi);
+  ptrml->ft_use_uppzlim   = pin->GetOrAddBoolean("problem", "ft_use_uppzlim", false);
+  ptrml->ft_uppzlim       = pin->GetOrAddReal("problem", "ft_uppzlim", (z_interface+0.8*(lz_max-z_interface)));
+  ptrml->ft_use_lowzlim   = pin->GetOrAddBoolean("problem", "ft_use_lowzlim", false);
+  ptrml->ft_lowzlim       = pin->GetOrAddReal("problem", "ft_lowzlim", (lz_min+0.2*(z_interface-lz_min)));
+
 
   // Print info
   if (t_cool_0 > 0){
@@ -732,226 +743,10 @@ void AddUserSrcs(Mesh *pm, const Real bdt) {
     AddCoolingHeating(pm,bdt,u0,w0,eos_data);
   }
   // if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) FrameTracking(pm,bdt,u0,w0,eos_data);
-  if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
-    Diagnostic(pm,bdt,u0,w0,eos_data);
-  }
   if (ptrml->use_temp_ceiling) ApplyTempCeiling(pm,bdt,u0,w0,eos_data);
   return;
 }
 
-
-//----------------------------------------------------------------------------------------
-// ! \fn void SourceTerms::Diagnostic()
-// ! \brief Compute volume and mass averages and print them to the screen
-// NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
-void Diagnostic(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
-                const DvceArray5D<Real> &w0, const EOS_Data &eos_data) {
-  MeshBlockPack *pmbp = pm->pmb_pack;
-  auto &indcs = pm->mb_indcs;
-  int is = indcs.is; int nx1 = indcs.nx1;
-  int js = indcs.js; int nx2 = indcs.nx2;
-  int ks = indcs.ks; int nx3 = indcs.nx3;
-  auto &size = pmbp->pmb->mb_size;
-  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
-  const int nkji = nx3*nx2*nx1;
-  const int nji  = nx2*nx1;
-
-  Real T_peak_lo = ptrml->T_peak_lo;
-  Real T_peak_hi = ptrml->T_peak_hi;
-  Real T_cold_lo = ptrml->T_cold_lo;
-  Real T_cold_hi = ptrml->T_cold_hi;
-  Real T_hot_lo  = ptrml->T_hot_lo;
-  Real T_hot_hi  = ptrml->T_hot_hi;
-  Real velocity  = ptrml->velocity;
-
-  // For calculating cooling rate
-
-  Real use_e = eos_data.use_e;
-  Real gamma = eos_data.gamma;
-  Real gm1 = gamma - 1.0;
-
-  Real bta_time = bdt/pm->dt; // Ratio between RK time step and code time-step
-
-  Real dtnew = std::numeric_limits<Real>::max();
-
-  Real min_dens = std::numeric_limits<Real>::max();
-  Real min_vtot = std::numeric_limits<Real>::max();
-  Real min_temp = std::numeric_limits<Real>::max();
-  Real min_eint = std::numeric_limits<Real>::max();
-  Real max_dens = std::numeric_limits<Real>::min();
-  Real max_vtot = std::numeric_limits<Real>::min();
-  Real max_temp = std::numeric_limits<Real>::min();
-  Real max_eint = std::numeric_limits<Real>::min();
-  Real tot_mass = 0.;
-  Real tot_eint = 0.;
-  Real tot_vsq = 0.0;
-  Real tot_vol = 0.0;
-
-  Real min_z_peak = 10.0;
-  Real max_z_peak = -10.0;
-
-  Real min_z_shear = 10.0;
-  Real max_z_shear = -10.0;
-
-  Real min_z_vely = 10.0;
-  Real max_z_vely = -10.0;
-
-  auto force_ = pmbp->pturb->force;
-
-  // find smallest (e/cooling_rate) in each cell
-  Kokkos::parallel_reduce("diagnostic", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  KOKKOS_LAMBDA(const int &idx, Real &min_dt, Real &min_d, Real &min_v, Real &min_t,
-  Real &min_e, Real &max_d, Real &max_v, Real &max_t, Real &max_e, Real &tot_m,
-  Real &tot_e, Real &totvol_, Real &totvsq_,
-  Real &min_z_peak_, Real &max_z_peak_, Real &min_z_shear_, Real &max_z_shear_,
-  Real &min_z_vely_, Real &max_z_vely_) {
-    // compute m,k,j,i indices of thread and call function
-    int m = (idx)/nkji;
-    int k = (idx - m*nkji)/nji;
-    int j = (idx - m*nkji - k*nji)/nx1;
-    int i = (idx - m*nkji - k*nji - j*nx1) + is;
-    k += ks;
-    j += js;
-
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
-    int nx3 = indcs.nx3;
-    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-    Real dx = fmin(fmin(size.d_view(m).dx1,size.d_view(m).dx2),size.d_view(m).dx3);
-    Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-
-    // temperature in cgs unit
-    Real temp = 1.0, eint = 1.0;
-    Real dens = w0(m,IDN,k,j,i);
-    Real velx = w0(m,IVX,k,j,i);
-    Real vely = w0(m,IVY,k,j,i);
-    Real velz = w0(m,IVZ,k,j,i);
-    if (use_e) {
-      temp = w0(m,IEN,k,j,i)/dens*gm1;
-      eint = w0(m,IEN,k,j,i);
-    } else {
-      temp = w0(m,ITM,k,j,i);
-      eint = w0(m,ITM,k,j,i)*dens/gm1;
-    }
-
-    Real vtot = sqrt(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
-    min_dt = fmin(dx/sqrt(gamma*temp), min_dt);
-    min_d = fmin(dens, min_d);
-    min_v = fmin(vtot,min_v);
-    min_t = fmin(temp, min_t);
-    min_e = fmin(eint, min_e);
-    max_d = fmax(dens, max_d);
-    max_v = fmax(vtot,max_v);
-    max_t = fmax(temp, max_t);
-    max_e = fmax(eint, max_e);
-    tot_m += dens*vol;
-    tot_e += w0(m,IEN,k,j,i)*vol;
-
-
-    totvol_ += vol;
-    totvsq_ += vol*SQR(vtot);
-
-    if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-      min_z_peak_ = fmin(x3v,min_z_peak_);
-      max_z_peak_ = fmax(x3v,max_z_peak_);
-    }
-
-    if (velx > -0.45 * velocity) {
-      min_z_shear_ = fmin(x3v,min_z_shear_); // minimum height of gas with v_x > -0.45 velocity
-    }
-
-    if (velx < 0.45 * velocity) {
-      max_z_shear_ = fmax(x3v,max_z_shear_); // maximum height of gas with v_x < 0.45 velocity
-    }
-
-    if (vely > 5e-2 * velocity){
-      min_z_vely_ = fmin(x3v, min_z_vely_);
-      max_z_vely_ = fmax(x3v, max_z_vely_);
-    }
-  }, Kokkos::Min<Real>(dtnew),
-     Kokkos::Min<Real>(min_dens),
-     Kokkos::Min<Real>(min_vtot),
-     Kokkos::Min<Real>(min_temp),
-     Kokkos::Min<Real>(min_eint),
-     Kokkos::Max<Real>(max_dens),
-     Kokkos::Max<Real>(max_vtot),
-     Kokkos::Max<Real>(max_temp),
-     Kokkos::Max<Real>(max_eint),
-     Kokkos::Sum<Real>(tot_mass),
-     Kokkos::Sum<Real>(tot_eint),
-     Kokkos::Sum<Real>(tot_vol),
-     Kokkos::Sum<Real>(tot_vsq),
-     Kokkos::Min<Real>(min_z_peak),
-     Kokkos::Max<Real>(max_z_peak),
-     Kokkos::Min<Real>(min_z_shear),
-     Kokkos::Max<Real>(max_z_shear),
-     Kokkos::Min<Real>(min_z_vely),
-     Kokkos::Max<Real>(max_z_vely));
-  Real dt_hyd  = (pmbp->pmhd != nullptr) ? pmbp->pmhd->dtnew        : pmbp->phydro->dtnew;
-  Real dt_cond = (pmbp->pmhd != nullptr) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
-  Real dt_src  = (pmbp->pmhd != nullptr) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
-  Real dt_user  = pmbp->pmesh->pgen->dtnew;
-#if MPI_PARALLEL_ENABLED
-  Real m_min[12] = {dtnew,min_dens,min_vtot,min_temp,min_eint,dt_hyd,dt_cond,dt_src,dt_user,min_z_peak,min_z_shear,min_z_vely};
-  Real m_max[7] = {max_dens,max_vtot,max_temp,max_eint,max_z_peak,max_z_shear,max_z_vely};
-  Real gm_min[12];
-  Real gm_max[7];
-  Real loc_sum[4] = {tot_mass,tot_eint,tot_vol,tot_vsq};
-  Real glob_sum[4];
-  for(int index=0; index<4; index++){
-    glob_sum[index]=0.0;
-  }
-  //MPI_Allreduce(MPI_IN_PLACE, &dtnew, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
-  MPI_Allreduce(m_min, gm_min, 12, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
-  MPI_Allreduce(m_max, gm_max, 7, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
-  MPI_Allreduce(loc_sum, glob_sum, 4, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  dtnew = gm_min[0];
-  min_dens = gm_min[1];
-  min_vtot = gm_min[2];
-  min_temp = gm_min[3];
-  min_eint = gm_min[4];
-  dt_hyd   = gm_min[5];
-  dt_cond  = gm_min[6];
-  dt_src   = gm_min[7];
-  dt_user  = gm_min[8];
-  min_z_peak=gm_min[9];
-  min_z_shear=gm_min[10];
-  min_z_vely=gm_min[11];
-  max_dens = gm_max[0];
-  max_vtot = gm_max[1];
-  max_temp = gm_max[2];
-  max_eint = gm_max[3];
-  max_z_peak=gm_max[4];
-  max_z_shear=gm_max[5];
-  max_z_vely=gm_max[6];
-
-  tot_mass = glob_sum[0];
-  tot_eint = glob_sum[1];
-  tot_vol = glob_sum[2];
-  tot_vsq = glob_sum[3];
-#endif
-  Real totcoolrate = ptrml->tot_coolrate;
-  ptrml->tot_mass = tot_mass;
-  // ptrml->tot_coolrate = totcoolrate;
-  Real vrms = sqrt(tot_vsq/tot_vol);
-  if (global_variable::my_rank == 0 && bta_time > 0.99) {
-    std::cout << std::setprecision(16)
-              << " min_d=" << min_dens << " max_d=" << max_dens << std::endl
-              << " min_T=" << min_temp << " max_T=" << max_temp << std::endl
-              << " min_v=" << min_vtot    << " max_v=" << max_vtot    << std::endl
-              << " min_e=" << min_eint << " max_e=" << max_eint << std::endl
-              << " tot_m=" << tot_mass << " tot_e=" << tot_eint << std::endl
-              << " dt_temp=" << dtnew   << " dt_hyd=" << dt_hyd << std::endl
-              << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
-              << " dt_user=" << dt_user << " totcoolrate=" << totcoolrate << std::endl
-              << " v_rms=" << vrms << std::endl
-              << " min_z_peak=" << min_z_peak << std::endl << " max_z_peak=" << max_z_peak << std::endl
-              << " min_z_shear=" << min_z_shear << std::endl << " max_z_shear=" << max_z_shear << std::endl
-              << " min_z_vely=" << min_z_vely << std::endl << " max_z_vely=" << max_z_vely << std::endl;
-  }
-  return;
-}
 
 // ----------------------------------------------------------------------------------------
 // ! \fn void SourceTerms::AddCoolingHeating()
@@ -1045,155 +840,6 @@ void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   return;
 }
 
-
-// ----------------------------------------------------------------------------------------
-// ! \fn void UserWorkInLoop()
-// ! \brief Function called in hydro or mhd tasks in "after_timeintegrator" stage
-void UserWorkInLoop(Mesh *pm) {
-  // Frame tracking
-  if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) FrameTracking(pm);
-}
-
-// ----------------------------------------------------------------------------------------
-// ! \fn void UserWorkInLoop::FrameTracking()
-// ! \brief Add z-momentum such that the interface stays close to the center and does not interact with the boundaries.
-
-void FrameTracking(Mesh *pm) {
-  MeshBlockPack *pmbp = pm->pmb_pack;
-  auto &indcs = pm->mb_indcs;
-  int &ng = indcs.ng;
-  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
-  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
-  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
-  int n1 = indcs.nx1 + 2*ng;
-  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
-  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
-  int nmb1 = pmbp->nmb_thispack - 1;
-  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
-  const int nkji = nx3*nx2*nx1;
-  const int nji  = nx2*nx1;
-  auto &size = pmbp->pmb->mb_size;
-  Real cfl_no = pm->cfl_no;
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
-                  pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;;
-  Real use_e = eos.use_e;
-  Real gamma = eos.gamma;
-  Real gm1 = gamma - 1.0;
-
-  Real T_peak = ptrml->T_peak;
-  Real T_peak_lo = ptrml->T_peak_lo;
-  Real T_peak_hi = ptrml->T_peak_hi;
-
-  Real mass_peak = 0.0;
-  Real mean_z_peak = 0.0;
-  Real mean_velz_peak = 0.0;
-  Real min_z_peak = pm->mesh_size.x3max;
-  Real max_z_peak = pm->mesh_size.x3min;
-
-  Real max_z_frame_tracking = ptrml->max_z_frame_tracking; // Maximum allowed z-value of gas near T_peak
-  Real min_z_frame_tracking = ptrml->min_z_frame_tracking; // Minimum allowed z-value of gas near T_peak
-  Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
-  Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
-
-  Real x3min_mesh = pm->mesh_size.x3min;
-  Real x3max_mesh = pm->mesh_size.x3max;
-
-  auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
-
-  Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  KOKKOS_LAMBDA(const int &idx, Real &masspeak_, Real &mean_z_peak_, Real &mean_velz_peak_, Real &min_z_peak_, Real &max_z_peak_) {
-    int m = (idx)/nkji;
-    int k = (idx - m*nkji)/nji;
-    int j = (idx - m*nkji - k*nji)/nx1;
-    int i = (idx - m*nkji - k*nji - j*nx1) + is;
-    k += ks;
-    j += js;
-    Real dens=1.0, temp = 1.0, eint = 1.0;
-    dens = w0(m,IDN,k,j,i);
-    Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-    if (use_e) {
-      temp = w0(m,IEN,k,j,i)/dens*gm1;
-      eint = w0(m,IEN,k,j,i);
-    } else {
-      temp = w0(m,ITM,k,j,i);
-      eint = w0(m,ITM,k,j,i)*dens/gm1;
-    }
-    Real pres = eint*gm1;
-
-    Real &x3min = size.d_view(m).x3min;
-    Real &x3max = size.d_view(m).x3max;
-    int nx3 = indcs.nx3;
-    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-    if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-      masspeak_ += dens*dvol;
-      mean_z_peak_ += x3v*dens*dvol;
-      mean_velz_peak_ += w0(m,IVZ,k,j,i)*dens*dvol;
-      min_z_peak_ = fmin(x3v,min_z_peak_);
-      max_z_peak_ = fmax(x3v,max_z_peak_);
-    }
-    
-  }, Kokkos::Sum<Real>(mass_peak), 
-    Kokkos::Sum<Real>(mean_z_peak),
-    Kokkos::Sum<Real>(mean_velz_peak),
-    Kokkos::Min<Real>(min_z_peak),
-    Kokkos::Max<Real>(max_z_peak));
-#if MPI_PARALLEL_ENABLED
-  MPI_Allreduce(MPI_IN_PLACE, &mass_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &mean_z_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &mean_velz_peak, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &min_z_peak, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
-  MPI_Allreduce(MPI_IN_PLACE, &max_z_peak, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
-#endif
-
-  if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
-    std::cout << " mass_peak=" << mass_peak << std::endl;
-  }
-  if(mass_peak > 0.){
-    mean_z_peak = mean_z_peak/mass_peak;
-    mean_velz_peak = mean_velz_peak/mass_peak;
-
-    // First we try to maintain the mean z near the intial value
-    // Real z_shift = mean_z_frame_tracking - mean_z_peak;
-
-    // First we try to maintain the mean velz of gas at T_peak close to zero
-    Real vel_z_shift = -mean_velz_peak;
-    Real z_shift = vel_z_shift*pm->dt;
-
-    // If some gas goes too close to the upper boundary we apply a negative shift
-    if((max_z_peak+z_shift) > max_z_frame_tracking) z_shift = max_z_frame_tracking - max_z_peak;
-    // If some gas goes too close to the bottom boundary we add a positive shift
-    if((min_z_peak+z_shift) < min_z_frame_tracking) z_shift = min_z_frame_tracking - min_z_peak; 
-
-    // Now update vel_z_shift after applying these conditions 
-    vel_z_shift = z_shift/pm->dt;
-    // We set a maximum velocity that the frame-tracking can impart
-    if(fabs(vel_z_shift) > fabs(max_vz_frame_tracking)) vel_z_shift = vel_z_shift * fabs(max_vz_frame_tracking/vel_z_shift);
-
-    if (global_variable::my_rank == 0) {
-      std::cout << " mean_z_peak=" << mean_z_peak << std::endl;
-      std::cout << " mean_velz_peak=" << mean_velz_peak << std::endl;
-      std::cout << " min_z_peak=" << min_z_peak << std::endl;
-      std::cout << " max_z_peak=" << max_z_peak << std::endl;
-      std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
-    }
-    // Now perform the frame shift ()
-    par_for("velzframetracking", DevExeSpace(), 0, nmb1, 0, n3-1, 0, n2-1, 0, n1-1,
-    KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
-      w0(m,IVZ,k,j,i) += vel_z_shift;
-    });
-    // Now PrimToCons 
-    if (pmbp->phydro != nullptr) {
-      pmbp->phydro->peos->PrimToCons(w0,u0,0,(n1-1),0,(n2-1),0,(n3-1));
-    } else if (pmbp->pmhd != nullptr) {
-      auto &bcc0 = pmbp->pmhd->bcc0;
-      pmbp->pmhd->peos->PrimToCons(w0,bcc0,u0,0,(n1-1),0,(n2-1),0,(n3-1));
-    }
-  }
-
-  return;
-}
 
 // ----------------------------------------------------------------------------------------
 // ! \fn void SourceTerms::ApplyTempCeiling()
@@ -1444,6 +1090,378 @@ void UserRefine(MeshBlockPack* pmbp) {
     });
   }
 }
+
+
+// ----------------------------------------------------------------------------------------
+// ! \fn void UserWorkInLoop()
+// ! \brief Function called in hydro or mhd tasks in "after_timeintegrator" stage
+void UserWorkInLoop(Mesh *pm) {
+  // Frame tracking
+  if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    Diagnostic(pm);
+  }
+  if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) FrameTracking(pm);
+}
+
+// ----------------------------------------------------------------------------------------
+// ! \fn void UserWorkInLoop::FrameTracking()
+// ! \brief Add z-momentum such that the interface stays close to the center and does not interact with the boundaries.
+
+void FrameTracking(Mesh *pm) {
+  MeshBlockPack *pmbp = pm->pmb_pack;
+  auto &indcs = pm->mb_indcs;
+  int &ng = indcs.ng;
+  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
+  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
+  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
+  int n1 = indcs.nx1 + 2*ng;
+  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
+  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
+  int nmb1 = pmbp->nmb_thispack - 1;
+  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+  auto &size = pmbp->pmb->mb_size;
+  Real cfl_no = pm->cfl_no;
+  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+                  pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
+  Real use_e = eos.use_e;
+  Real gamma = eos.gamma;
+  Real gm1 = gamma - 1.0;
+
+  Real T_ft_lo = ptrml->T_ft_lo;
+  Real T_ft_hi = ptrml->T_ft_hi;
+
+  Real mass_ft = 0.0;
+  Real mean_z_ft = 0.0;
+  Real mean_velz_ft = 0.0;
+  Real min_z_ft = pm->mesh_size.x3max;
+  Real max_z_ft = pm->mesh_size.x3min;
+
+  Real ft_uppzlim = ptrml->ft_uppzlim; // Maximum allowed z-value of frame tracked gas (used when ft_use_uppzlim is true)
+  Real ft_lowzlim = ptrml->ft_lowzlim; // Minimum allowed z-value of frame tracked gas (used when ft_use_lowzlim is true)
+  Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
+  Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
+
+  Real x3min_mesh = pm->mesh_size.x3min;
+  Real x3max_mesh = pm->mesh_size.x3max;
+
+  auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+
+  Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &massft_, Real &mean_z_ft_, Real &mean_velz_ft_, Real &min_z_ft_, Real &max_z_ft_) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+    Real dens=1.0, temp = 1.0, eint = 1.0;
+    dens = w0(m,IDN,k,j,i);
+    Real dvol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+    if (use_e) {
+      temp = w0(m,IEN,k,j,i)/dens*gm1;
+      eint = w0(m,IEN,k,j,i);
+    } else {
+      temp = w0(m,ITM,k,j,i);
+      eint = w0(m,ITM,k,j,i)*dens/gm1;
+    }
+    Real pres = eint*gm1;
+
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    int nx3 = indcs.nx3;
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+    if ((temp<T_ft_hi) && (temp>T_ft_lo)){
+      massft_ += dens*dvol;
+      mean_z_ft_ += x3v*dens*dvol;
+      mean_velz_ft_ += w0(m,IVZ,k,j,i)*dens*dvol;
+      min_z_ft_ = fmin(x3v,min_z_ft_);
+      max_z_ft_ = fmax(x3v,max_z_ft_);
+    }
+    
+  }, Kokkos::Sum<Real>(mass_ft), 
+    Kokkos::Sum<Real>(mean_z_ft),
+    Kokkos::Sum<Real>(mean_velz_ft),
+    Kokkos::Min<Real>(min_z_ft),
+    Kokkos::Max<Real>(max_z_ft));
+#if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, &mass_ft, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &mean_z_ft, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &mean_velz_ft, 1, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &min_z_ft, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+  MPI_Allreduce(MPI_IN_PLACE, &max_z_ft, 1, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
+#endif
+
+  if (global_variable::my_rank == 0 && ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
+    std::cout << " mass_ft=" << mass_ft << std::endl;
+  }
+  if(mass_ft > 0.){
+    mean_z_ft = mean_z_ft/mass_ft;
+    mean_velz_ft = mean_velz_ft/mass_ft;
+
+    // First we try to maintain the mean velz of gas at T_ft close to zero
+    Real vel_z_shift = -mean_velz_ft;
+
+    if(ptrml->ft_use_uppzlim || ptrml->ft_use_lowzlim) {
+      Real z_shift = vel_z_shift*pm->dt;
+      // If some gas goes too close to the upper boundary we apply a negative shift
+      if(ptrml->ft_use_uppzlim && (max_z_ft+z_shift) > ft_uppzlim) z_shift = ft_uppzlim - max_z_ft;
+      // If some gas goes too close to the bottom boundary we add a positive shift
+      if(ptrml->ft_use_lowzlim && (min_z_ft+z_shift) < ft_lowzlim) z_shift = ft_lowzlim - min_z_ft; 
+      // Now update vel_z_shift after applying these conditions 
+      vel_z_shift = z_shift/pm->dt;
+    }
+    // We set a maximum velocity that the frame-tracking can impart
+    if(fabs(vel_z_shift) > fabs(max_vz_frame_tracking)) vel_z_shift = vel_z_shift * fabs(max_vz_frame_tracking/vel_z_shift);
+
+    if (global_variable::my_rank == 0) {
+      std::cout << " mean_z_ft=" << mean_z_ft << std::endl;
+      std::cout << " mean_velz_ft=" << mean_velz_ft << std::endl;
+      std::cout << " min_z_ft=" << min_z_ft << std::endl;
+      std::cout << " max_z_ft=" << max_z_ft << std::endl;
+      std::cout << " vel_z_shift=" << vel_z_shift << std::endl;
+    }
+    // Now perform the frame shift ()
+    par_for("velzframetracking", DevExeSpace(), 0, nmb1, 0, n3-1, 0, n2-1, 0, n1-1,
+    KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
+      w0(m,IVZ,k,j,i) += vel_z_shift;
+    });
+    // Now PrimToCons 
+    if (pmbp->phydro != nullptr) {
+      pmbp->phydro->peos->PrimToCons(w0,u0,0,(n1-1),0,(n2-1),0,(n3-1));
+    } else if (pmbp->pmhd != nullptr) {
+      auto &bcc0 = pmbp->pmhd->bcc0;
+      pmbp->pmhd->peos->PrimToCons(w0,bcc0,u0,0,(n1-1),0,(n2-1),0,(n3-1));
+    }
+  }
+
+  return;
+}
+
+
+//----------------------------------------------------------------------------------------
+// ! \fn void UserWorkInLoop::Diagnostic()
+// ! \brief Compute volume and mass averages and print them to the screen
+void Diagnostic(Mesh *pm) {
+  MeshBlockPack *pmbp = pm->pmb_pack;
+  auto &indcs = pm->mb_indcs;
+  int &ng = indcs.ng;
+  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
+  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
+  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
+  int n1 = indcs.nx1 + 2*ng;
+  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
+  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
+  int nmb1 = pmbp->nmb_thispack - 1;
+  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+  auto &size = pmbp->pmb->mb_size;
+  Real cfl_no = pm->cfl_no;
+  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+                  pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
+
+  auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+
+  Real T_peak_lo = ptrml->T_peak_lo;
+  Real T_peak_hi = ptrml->T_peak_hi;
+  Real T_cold_lo = ptrml->T_cold_lo;
+  Real T_cold_hi = ptrml->T_cold_hi;
+  Real T_hot_lo  = ptrml->T_hot_lo;
+  Real T_hot_hi  = ptrml->T_hot_hi;
+  Real velocity  = ptrml->velocity;
+
+  // For calculating cooling rate
+
+  Real use_e = eos.use_e;
+  Real gamma = eos.gamma;
+  Real gm1 = gamma - 1.0;
+
+  Real dtnew = std::numeric_limits<Real>::max();
+
+  Real min_dens = std::numeric_limits<Real>::max();
+  Real min_vtot = std::numeric_limits<Real>::max();
+  Real min_temp = std::numeric_limits<Real>::max();
+  Real min_eint = std::numeric_limits<Real>::max();
+  Real max_dens = std::numeric_limits<Real>::min();
+  Real max_vtot = std::numeric_limits<Real>::min();
+  Real max_temp = std::numeric_limits<Real>::min();
+  Real max_eint = std::numeric_limits<Real>::min();
+  Real tot_mass = 0.;
+  Real tot_eint = 0.;
+  Real tot_vsq = 0.0;
+  Real tot_vol = 0.0;
+
+  Real min_z_peak = 10.0;
+  Real max_z_peak = -10.0;
+
+  Real min_z_shear = 10.0;
+  Real max_z_shear = -10.0;
+
+  Real min_z_vely = 10.0;
+  Real max_z_vely = -10.0;
+
+  auto force_ = pmbp->pturb->force;
+
+  // find smallest (e/cooling_rate) in each cell
+  Kokkos::parallel_reduce("diagnostic", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &min_dt, Real &min_d, Real &min_v, Real &min_t,
+  Real &min_e, Real &max_d, Real &max_v, Real &max_t, Real &max_e, Real &tot_m,
+  Real &tot_e, Real &totvol_, Real &totvsq_,
+  Real &min_z_peak_, Real &max_z_peak_, Real &min_z_shear_, Real &max_z_shear_,
+  Real &min_z_vely_, Real &max_z_vely_) {
+    // compute m,k,j,i indices of thread and call function
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    int nx3 = indcs.nx3;
+    Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+
+    Real dx = fmin(fmin(size.d_view(m).dx1,size.d_view(m).dx2),size.d_view(m).dx3);
+    Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+
+    // temperature in cgs unit
+    Real temp = 1.0, eint = 1.0;
+    Real dens = w0(m,IDN,k,j,i);
+    Real velx = w0(m,IVX,k,j,i);
+    Real vely = w0(m,IVY,k,j,i);
+    Real velz = w0(m,IVZ,k,j,i);
+    if (use_e) {
+      temp = w0(m,IEN,k,j,i)/dens*gm1;
+      eint = w0(m,IEN,k,j,i);
+    } else {
+      temp = w0(m,ITM,k,j,i);
+      eint = w0(m,ITM,k,j,i)*dens/gm1;
+    }
+
+    Real vtot = sqrt(SQR(w0(m,IVX,k,j,i))+SQR(w0(m,IVY,k,j,i))+SQR(w0(m,IVZ,k,j,i)));
+    min_dt = fmin(dx/sqrt(gamma*temp), min_dt);
+    min_d = fmin(dens, min_d);
+    min_v = fmin(vtot,min_v);
+    min_t = fmin(temp, min_t);
+    min_e = fmin(eint, min_e);
+    max_d = fmax(dens, max_d);
+    max_v = fmax(vtot,max_v);
+    max_t = fmax(temp, max_t);
+    max_e = fmax(eint, max_e);
+    tot_m += dens*vol;
+    tot_e += w0(m,IEN,k,j,i)*vol;
+
+
+    totvol_ += vol;
+    totvsq_ += vol*SQR(vtot);
+
+    if ((temp<T_peak_hi) && (temp>T_peak_lo)){
+      min_z_peak_ = fmin(x3v,min_z_peak_);
+      max_z_peak_ = fmax(x3v,max_z_peak_);
+    }
+
+    if (velx > -0.45 * velocity) {
+      min_z_shear_ = fmin(x3v,min_z_shear_); // minimum height of gas with v_x > -0.45 velocity
+    }
+
+    if (velx < 0.45 * velocity) {
+      max_z_shear_ = fmax(x3v,max_z_shear_); // maximum height of gas with v_x < 0.45 velocity
+    }
+
+    if (vely > 5e-2 * velocity){
+      min_z_vely_ = fmin(x3v, min_z_vely_);
+      max_z_vely_ = fmax(x3v, max_z_vely_);
+    }
+  }, Kokkos::Min<Real>(dtnew),
+     Kokkos::Min<Real>(min_dens),
+     Kokkos::Min<Real>(min_vtot),
+     Kokkos::Min<Real>(min_temp),
+     Kokkos::Min<Real>(min_eint),
+     Kokkos::Max<Real>(max_dens),
+     Kokkos::Max<Real>(max_vtot),
+     Kokkos::Max<Real>(max_temp),
+     Kokkos::Max<Real>(max_eint),
+     Kokkos::Sum<Real>(tot_mass),
+     Kokkos::Sum<Real>(tot_eint),
+     Kokkos::Sum<Real>(tot_vol),
+     Kokkos::Sum<Real>(tot_vsq),
+     Kokkos::Min<Real>(min_z_peak),
+     Kokkos::Max<Real>(max_z_peak),
+     Kokkos::Min<Real>(min_z_shear),
+     Kokkos::Max<Real>(max_z_shear),
+     Kokkos::Min<Real>(min_z_vely),
+     Kokkos::Max<Real>(max_z_vely));
+  Real dt_hyd  = (pmbp->pmhd != nullptr) ? pmbp->pmhd->dtnew        : pmbp->phydro->dtnew;
+  Real dt_cond = (pmbp->pmhd != nullptr) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
+  Real dt_src  = (pmbp->pmhd != nullptr) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
+  Real dt_user  = pmbp->pmesh->pgen->dtnew;
+#if MPI_PARALLEL_ENABLED
+  Real m_min[12] = {dtnew,min_dens,min_vtot,min_temp,min_eint,dt_hyd,dt_cond,dt_src,dt_user,min_z_peak,min_z_shear,min_z_vely};
+  Real m_max[7] = {max_dens,max_vtot,max_temp,max_eint,max_z_peak,max_z_shear,max_z_vely};
+  Real gm_min[12];
+  Real gm_max[7];
+  Real loc_sum[4] = {tot_mass,tot_eint,tot_vol,tot_vsq};
+  Real glob_sum[4];
+  for(int index=0; index<4; index++){
+    glob_sum[index]=0.0;
+  }
+  //MPI_Allreduce(MPI_IN_PLACE, &dtnew, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+  MPI_Allreduce(m_min, gm_min, 12, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
+  MPI_Allreduce(m_max, gm_max, 7, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
+  MPI_Allreduce(loc_sum, glob_sum, 4, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  dtnew = gm_min[0];
+  min_dens = gm_min[1];
+  min_vtot = gm_min[2];
+  min_temp = gm_min[3];
+  min_eint = gm_min[4];
+  dt_hyd   = gm_min[5];
+  dt_cond  = gm_min[6];
+  dt_src   = gm_min[7];
+  dt_user  = gm_min[8];
+  min_z_peak=gm_min[9];
+  min_z_shear=gm_min[10];
+  min_z_vely=gm_min[11];
+  max_dens = gm_max[0];
+  max_vtot = gm_max[1];
+  max_temp = gm_max[2];
+  max_eint = gm_max[3];
+  max_z_peak=gm_max[4];
+  max_z_shear=gm_max[5];
+  max_z_vely=gm_max[6];
+
+  tot_mass = glob_sum[0];
+  tot_eint = glob_sum[1];
+  tot_vol = glob_sum[2];
+  tot_vsq = glob_sum[3];
+#endif
+  Real totcoolrate = ptrml->tot_coolrate;
+  ptrml->tot_mass = tot_mass;
+  // ptrml->tot_coolrate = totcoolrate;
+  Real vrms = sqrt(tot_vsq/tot_vol);
+  if (global_variable::my_rank == 0) {
+    std::cout << std::setprecision(16)
+              << " min_d=" << min_dens << " max_d=" << max_dens << std::endl
+              << " min_T=" << min_temp << " max_T=" << max_temp << std::endl
+              << " min_v=" << min_vtot    << " max_v=" << max_vtot    << std::endl
+              << " min_e=" << min_eint << " max_e=" << max_eint << std::endl
+              << " tot_m=" << tot_mass << " tot_e=" << tot_eint << std::endl
+              << " dt_temp=" << dtnew   << " dt_hyd=" << dt_hyd << std::endl
+              << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
+              << " dt_user=" << dt_user << " totcoolrate=" << totcoolrate << std::endl
+              << " v_rms=" << vrms << std::endl
+              << " min_z_peak=" << min_z_peak << std::endl << " max_z_peak=" << max_z_peak << std::endl
+              << " min_z_shear=" << min_z_shear << std::endl << " max_z_shear=" << max_z_shear << std::endl
+              << " min_z_vely=" << min_z_vely << std::endl << " max_z_vely=" << max_z_vely << std::endl;
+  }
+  return;
+}
+
 
 
 //----------------------------------------------------------------------------------------
