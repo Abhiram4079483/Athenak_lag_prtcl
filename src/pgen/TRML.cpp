@@ -205,12 +205,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->ndiag = pin->GetOrAddInteger("problem","ndiag",-1);
 
   ptrml->use_frame_tracking = pin->GetOrAddBoolean("problem","use_frame_tracking", false); // switch on/off frame tracking so that gas close to T_peak stays close to the center
-  ptrml->max_vz_frame_tracking = pin->GetOrAddReal("problem","max_vz_frame_tracking", 0.1*velocity); // Maximum velocity that we impart to the domain during frame-tracking
+  ptrml->max_vz_frame_tracking = pin->GetOrAddReal("problem","max_vz_frame_tracking", 0.01*velocity); // Maximum velocity that we impart to the domain during frame-tracking
   ptrml->t_frame_tracking_start = pin->GetOrAddReal("problem","t_frame_tracking_start", ptrml->t_cool_start); // time after which we switch on frame-tracking
   ptrml->n_frame_track = pin->GetOrAddInteger("problem","n_frame_track", 20); // perform frame-tracking every n_frame_track time steps
   // Temperature limits for frame tracking
-  ptrml->T_ft_lo           = pin->GetOrAddReal("problem", "T_ft_lo", T_cold); 
-  ptrml->T_ft_hi           = pin->GetOrAddReal("problem", "T_ft_hi", ptrml->T_peak_hi);
+  ptrml->T_ft_lo = T_cold * pin->GetOrAddReal("problem", "T_ft_lo_over_T_cold", 1.0); 
+  ptrml->T_ft_hi = T_cold * pin->GetOrAddReal("problem", "T_ft_hi_over_T_cold", ptrml->T_peak_hi/T_cold);
   ptrml->ft_use_uppzlim   = pin->GetOrAddBoolean("problem", "ft_use_uppzlim", false);
   ptrml->ft_uppzlim       = pin->GetOrAddReal("problem", "ft_uppzlim", (z_interface+0.8*(lz_max-z_interface)));
   ptrml->ft_use_lowzlim   = pin->GetOrAddBoolean("problem", "ft_use_lowzlim", false);
@@ -1207,10 +1207,10 @@ void FrameTracking(Mesh *pm) {
 
     if(ptrml->ft_use_uppzlim || ptrml->ft_use_lowzlim) {
       Real z_shift = vel_z_shift*pm->dt;
-      // If some gas goes too close to the upper boundary we apply a negative shift
-      if(ptrml->ft_use_uppzlim && (max_z_ft+z_shift) > ft_uppzlim) z_shift = ft_uppzlim - max_z_ft;
       // If some gas goes too close to the bottom boundary we add a positive shift
       if(ptrml->ft_use_lowzlim && (min_z_ft+z_shift) < ft_lowzlim) z_shift = ft_lowzlim - min_z_ft; 
+      // If some gas goes too close to the upper boundary we apply a negative shift
+      if(ptrml->ft_use_uppzlim && (max_z_ft+z_shift) > ft_uppzlim) z_shift = ft_uppzlim - max_z_ft;
       // Now update vel_z_shift after applying these conditions 
       vel_z_shift = z_shift/pm->dt;
     }

@@ -20,8 +20,8 @@ x2max     = 0.5       # maximum value of X2
 ix2_bc    = periodic  # Inner-X2 boundary condition flag
 ox2_bc    = periodic  # Outer-X2 boundary condition flag
 
-nx3       = 384       # Number of zones in X3-direction
-x3min     = -2.0      # minimum value of X3
+nx3       = 192       # Number of zones in X3-direction
+x3min     = -0.5      # minimum value of X3
 x3max     = 1.0       # maximum value of X3
 ix3_bc    = outflow   # Inner-X3 boundary condition flag
 ox3_bc    = user      # Outer-X3 boundary condition flag
@@ -29,7 +29,7 @@ ox3_bc    = user      # Outer-X3 boundary condition flag
 <meshblock>
 nx1       = 128        # Number of cells in each MeshBlock, X1-dir
 nx2       = 64        # Number of cells in each MeshBlock, X2-dir
-nx3       = 192        # Number of cells in each MeshBlock, X3-dir
+nx3       = 96        # Number of cells in each MeshBlock, X3-dir
 
 <time>
 evolution  = dynamic  # dynamic/kinematic/static
@@ -99,7 +99,7 @@ T_cutoff_over_T_hot  = 0.85  # must be < 0.95 for rapid cooling
 beta_lo              = -2.0
 beta_hi              = 3.0
 xi                   = 1.
-t_cool_0             = 0.01
+t_cool_0             = 0.001
 
 user_srcs            = true # turn on user source terms
 user_dt              = true  # use user-defined time-step function (in this case it accounts for cooling updates)
@@ -116,10 +116,10 @@ use_frame_tracking = true # switch on/off frame tracking so that gas close to T_
 t_frame_tracking_start = 0.1 # time after which we switch on frame-tracking
 n_frame_track = 10 # number of cycles between frame-tracking velocity shifts
 max_vz_frame_tracking = 0.00645497 # maximum velocity shift allowed by frame-tracking
-# T_ft_lo = 0.1 # lower temperature limit for frame-tracking
-# T_ft_hi = 0.5 # upper temperature limit for frame-tracking
+# T_ft_lo_over_T_cold = 1.0 # lower temperature limit for frame-tracking
+# T_ft_hi_over_T_cold = 5.0 # upper temperature limit for frame-tracking
 ft_use_uppzlim = true # use upper z-limit on gas for which we are frame-tracking
-# ft_uppzlim = 0.9 # upper z-limit on gas for which we are frame-tracking
+ft_uppzlim = 0.8 # upper z-limit on gas for which we are frame-tracking
 # ft_use_lowzlim = true # use lower z-limit on gas for which we are frame-tracking
 # ft_lowzlim = 0.1 # lower z-limit on gas for which we are frame-tracking
 
