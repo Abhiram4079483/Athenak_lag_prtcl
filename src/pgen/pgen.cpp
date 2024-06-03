@@ -324,12 +324,13 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
       const int max_retries = 3; // Maximum number of retries
 
       while (!success && retry_count <= max_retries) {
+
+        // get ptr to cell-centered MeshBlock data
+        auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
+                                      Kokkos::ALL);
+        int mbcnt = mbptr.size();
         // every rank has a MB to read, so read collectively
         if (m < noutmbs_min) {
-          // get ptr to cell-centered MeshBlock data
-          auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
-                                    Kokkos::ALL);
-          int mbcnt = mbptr.size();
           if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset) != mbcnt) {
             std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                       << std::endl << "CC mhd data not read correctly from rst file, "
