@@ -319,33 +319,56 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   if (pmhd != nullptr) {
     Kokkos::realloc(ccin, nmb, nmhd, nout3, nout2, nout1);
     for (int m=0;  m<noutmbs_max; ++m) {
-      // every rank has a MB to read, so read collectively
-      if (m < noutmbs_min) {
-        // get ptr to cell-centered MeshBlock data
-        auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
-                                   Kokkos::ALL);
-        int mbcnt = mbptr.size();
-        if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset) != mbcnt) {
-          std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                    << std::endl << "CC mhd data not read correctly from rst file, "
-                    << "restart file is broken." << std::endl;
-          exit(EXIT_FAILURE);
+      bool success = false;
+      int retry_count = 0;
+      const int max_retries = 3; // Maximum number of retries
+
+      while (!success && retry_count <= max_retries) {
+        // every rank has a MB to read, so read collectively
+        if (m < noutmbs_min) {
+          // get ptr to cell-centered MeshBlock data
+          auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
+                                    Kokkos::ALL);
+          int mbcnt = mbptr.size();
+          if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset) != mbcnt) {
+            std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                      << std::endl << "CC mhd data not read correctly from rst file, "
+                      << "restart file is broken." << std::endl;
+            exit(EXIT_FAILURE);
+          }
+        // some ranks are finished reading, so use non-collective read
+        } else if (m < pm->nmb_thisrank) {
+          // get ptr to MeshBlock data
+          auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
+                                      Kokkos::ALL);
+          int mbcnt = mbptr.size();
+          if (resfile.Read_Reals_at(mbptr.data(), mbcnt, myoffset) != mbcnt) {
+            std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                      << std::endl << "CC mhd data not read correctly from rst file, "
+                      << "restart file is broken." << std::endl;
+            exit(EXIT_FAILURE);
+          }
         }
-        myoffset += data_size;
-      // some ranks are finished writing, so use non-collective write
-      } else if (m < pm->nmb_thisrank) {
-        // get ptr to MeshBlock data
-        auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
-                                     Kokkos::ALL);
-        int mbcnt = mbptr.size();
-        if (resfile.Read_Reals_at(mbptr.data(), mbcnt, myoffset) != mbcnt) {
-          std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                    << std::endl << "CC mhd data not read correctly from rst file, "
-                    << "restart file is broken." << std::endl;
-          exit(EXIT_FAILURE);
+        bool has_nan = false;
+        int nkji = nmhd*nout3*nout2*nout1;
+        Kokkos::parallel_reduce("check_nan",Kokkos::RangePolicy<>(DevExeSpace(), 0, nkji),
+          KOKKOS_LAMBDA(const int &idx, bool& local_nan) {
+            int n = idx % nmhd;
+            int k = (idx / nmhd) % nout3;
+            int j = (idx / nmhd / nout3) % nout2;
+            int i = (idx / nmhd / nout3 / nout2) % nout1;
+            if (std::isnan(mbptr(n, k, j, i))) {
+              local_nan = true;
+            }
+          }, Kokkos::LAnd<bool>(has_nan));
+        if (has_nan) {
+          std::cout << "NaN detected in hydro data, retrying read..." << std::endl;
+          retry_count++;
+        } else {
+          success = true;
         }
-        myoffset += data_size;
       }
+      myoffset += data_size;
     }
     Kokkos::deep_copy(Kokkos::subview(pmhd->u0, std::make_pair(0,nmb), Kokkos::ALL,
                       Kokkos::ALL, Kokkos::ALL, Kokkos::ALL), ccin);
