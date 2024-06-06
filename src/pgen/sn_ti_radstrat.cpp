@@ -88,11 +88,7 @@ struct pgen_sn_ti {
   std::string user_bc_flag; // Boundary condition
   DualArray1D<Real> dens_arr;
 
-  // Parameters for restarting from a file - such as durin a zoom-in
-  bool rstfile_flag;    // Indicates if we are restarting from a file
-  DualArray1D<Real> logdens_arr_rstfile; // Store radial profile of log10(density) - used in RadialBoundary
-  DualArray1D<Real> logpres_arr_rstfile; // Store radial profile of log10(pressure) - used in RadialBoundary
-
+  // Parameters for restarting from a file - such as during a zoom-in
   int  ndiag;           // Print diagnostics every ndiag cycles
   // Parameters for cooling
   Real T_cold;          // temperature cutoff for defining cold phase gas
@@ -167,6 +163,7 @@ struct pgen_sn_ti {
   pgen_sn_ti* psn_ti = new pgen_sn_ti();
 
 void AddUserSrcs(Mesh *pm, const Real bdt);
+void InnerRefine(MeshBlockPack* pmbp);
 void RadialBoundary(Mesh *pm);
 void StratCoolTimeStep(Mesh *pm);
 void UserWorkInLoop(Mesh *pm);
@@ -188,6 +185,7 @@ void AddMdotHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void UserHistOutput(HistoryData *pdata, Mesh *pm);
 
 void SN_Ti_FinalWork(ParameterInput *pin, Mesh *pm);
+void ReadFromBinary(Mesh *pm, ParameterInput *pin);
 void ReadFromRestart(Mesh *pm, ParameterInput *pin);
 int GIDConvert(int id, int rst_max_level, Mesh *pm, ParameterInput *pin);
 //----------------------------------------------------------------------------------------
@@ -243,6 +241,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   user_bcs_func = RadialBoundary;
   user_time_step_func = StratCoolTimeStep;
   user_work_in_loop_func = UserWorkInLoop;
+  user_ref_func = InnerRefine;
   pgen_final_func = SN_Ti_FinalWork;
 
   // Allocate memory for generating density profile
@@ -425,7 +424,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   psn_ti->sink_dt_floor = pin->GetOrAddReal("problem","sink_dt",abs(FLT_MIN));
 
   // flag to read initial data from a restart file 
-  psn_ti->rstfile_flag  = pin->GetOrAddBoolean("problem","rst",false);
+  bool binfile_flag = pin->GetOrAddBoolean("problem","bin",false);
+  bool rstfile_flag = pin->GetOrAddBoolean("problem","rst",false);
+
   
   // End get parameters
 
@@ -692,42 +693,48 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     
     // If we are starting from scratch, then we set density and pressure according to 
     // the desired entropy profile and implement hydrostatic equilibrium
-    if (!(psn_ti->rstfile_flag)){
-      par_for("pgen_sn_ti", DevExeSpace(), 0, nmb1, 0, n3m1, 0, n2m1, 0, n1m1,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        Real &x1min = size.d_view(m).x1min;
-        Real &x1max = size.d_view(m).x1max;
-        int nx1 = indcs.nx1;
-        Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+    if (!rstfile_flag){
+      if(!binfile_flag){
+        par_for("pgen_sn_ti", DevExeSpace(), 0, nmb1, 0, n3m1, 0, n2m1, 0, n1m1,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          Real &x1min = size.d_view(m).x1min;
+          Real &x1max = size.d_view(m).x1max;
+          int nx1 = indcs.nx1;
+          Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
 
-        Real &x2min = size.d_view(m).x2min;
-        Real &x2max = size.d_view(m).x2max;
-        int nx2 = indcs.nx2;
-        Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+          Real &x2min = size.d_view(m).x2min;
+          Real &x2max = size.d_view(m).x2max;
+          int nx2 = indcs.nx2;
+          Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
 
-        Real &x3min = size.d_view(m).x3min;
-        Real &x3max = size.d_view(m).x3max;
-        int nx3 = indcs.nx3;
-        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+          Real &x3min = size.d_view(m).x3min;
+          Real &x3max = size.d_view(m).x3max;
+          int nx3 = indcs.nx3;
+          Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
-        Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
+          Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
 
-        Real x = rad/radentry;
-        Real rho = DensFnDevice(x,d_arr);
-        Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
+          Real x = rad/radentry;
+          Real rho = DensFnDevice(x,d_arr);
+          Real pgas = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma);
 
-        w0(m,IDN,k,j,i) = rho;
-        w0(m,IVX,k,j,i) = 0.0;
-        w0(m,IVY,k,j,i) = 0.0;
-        w0(m,IVZ,k,j,i) = 0.0;
-        if (eos.is_ideal) {
-          w0(m,IEN,k,j,i) = pgas/gm1;
-        }
-        // add passive scalars
-        for (int n=nfluid; n<(nfluid+nscalars); ++n) {
-          w0(m,n,k,j,i) = 0.0;
-        }
-      });
+          w0(m,IDN,k,j,i) = rho;
+          w0(m,IVX,k,j,i) = 0.0;
+          w0(m,IVY,k,j,i) = 0.0;
+          w0(m,IVZ,k,j,i) = 0.0;
+          if (eos.is_ideal) {
+            w0(m,IEN,k,j,i) = pgas/gm1;
+          }
+          // add passive scalars
+          for (int n=nfluid; n<(nfluid+nscalars); ++n) {
+            w0(m,n,k,j,i) = 0.0;
+          }
+        });
+      }
+      else  { //(binfile_flag)
+        ReadFromBinary(pmy_mesh_,pin);
+      }
+
 
       if (is_mhd && b_ini>0.0){
         auto &b0_ = pmbp->pmhd->b0;
@@ -770,76 +777,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         pmbp->pmhd->peos->ConsToPrim(u0, b0_, w0, bcc0_, false, is, ie, js, je, ks, ke);
         pmbp->pmhd->CopyCons(nullptr,1);
       }
-      // calculate the radial profiles of density and pressure and store it
-      // call a function in RadialBoundary to set the boundary values from 
-      // the values stored in these stored arrays
-
-      Real logh = psn_ti->logh_heat;
-      Real logr0 = psn_ti->logr_heat;
-      int bins_heat = psn_ti->bins_heat;
-      array_sn_ti::RadSum v_arr;
-      array_sn_ti::RadSum dens_arr;
-      array_sn_ti::RadSum pres_arr;
-      // Allocate memory to the array storing density profile
-      Kokkos::realloc(psn_ti->logdens_arr_rstfile,bins_heat);
-      Kokkos::realloc(psn_ti->logpres_arr_rstfile,bins_heat);
-      auto &logd_arr_rstfile = psn_ti->logdens_arr_rstfile;
-      auto &logp_arr_rstfile = psn_ti->logpres_arr_rstfile;
-      Kokkos::parallel_reduce("sum_radial",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-      KOKKOS_LAMBDA(const int &idx, array_sn_ti::RadSum &varr, array_sn_ti::RadSum &darr, array_sn_ti::RadSum &parr) {
-        // compute n,k,j,i indices of thread
-        int m = (idx)/nkji;
-        int k = (idx - m*nkji)/nji;
-        int j = (idx - m*nkji - k*nji)/nx1;
-        int i = (idx - m*nkji - k*nji - j*nx1) + is;
-        k += ks;
-        j += js;
-
-        Real &x1min = size.d_view(m).x1min;
-        Real &x1max = size.d_view(m).x1max;
-        int nx1 = indcs.nx1;
-        Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
-
-        Real &x2min = size.d_view(m).x2min;
-        Real &x2max = size.d_view(m).x2max;
-        int nx2 = indcs.nx2;
-        Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
-
-        Real &x3min = size.d_view(m).x3min;
-        Real &x3max = size.d_view(m).x3max;
-        int nx3 = indcs.nx3;
-        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-
-        Real rad = sqrt(SQR(x1v)+SQR(x2v)+SQR(x3v));
-        int ipps = GetRadialIndex(rad,logr0,logh,bins_heat);
-        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-
-        // temperature in code unit
-        Real dens = w0(m,IDN,k,j,i);
-        varr.the_array[ipps] += vol;
-        darr.the_array[ipps] += vol*w0(m,IDN,k,j,i);
-        parr.the_array[ipps] += vol*w0(m,IEN,k,j,i)*gm1;
-      }, Kokkos::Sum<array_sn_ti::RadSum>(v_arr), 
-         Kokkos::Sum<array_sn_ti::RadSum>(dens_arr),
-         Kokkos::Sum<array_sn_ti::RadSum>(pres_arr));
-
-    #if MPI_PARALLEL_ENABLED
-      MPI_Allreduce(MPI_IN_PLACE, &(v_arr.the_array[0]),    bins_heat, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-      MPI_Allreduce(MPI_IN_PLACE, &(dens_arr.the_array[0]), bins_heat, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-      MPI_Allreduce(MPI_IN_PLACE, &(pres_arr.the_array[0]), bins_heat, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
-    #endif
-      for ( int i = 0; i < bins_heat; i++ ) {
-        if (v_arr.the_array[i]>0.0) {
-          logd_arr_rstfile.h_view(i) = std::log10(dens_arr.the_array[i]/v_arr.the_array[i]);
-          logp_arr_rstfile.h_view(i) = std::log10(pres_arr.the_array[i]/v_arr.the_array[i]);
-        }
-      }
-      logd_arr_rstfile.template modify<HostMemSpace>();
-      logd_arr_rstfile.template sync<DevExeSpace>();
-      logp_arr_rstfile.template modify<HostMemSpace>();
-      logp_arr_rstfile.template sync<DevExeSpace>();
-    
-    }
+    } // end-if condition over rstfile_flag
   } // end-if condition over hydro/MHD
 
 
@@ -847,6 +785,108 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   return;
 }
 namespace {
+
+//----------------------------------------------------------------------------------------
+//! \fn ReadFromBinary
+//! \brief Read data from binary file
+
+void ReadFromBinary(Mesh *pm, ParameterInput *pin) {
+  std::cout << "Read data from binary file ..." << std::endl;
+  MeshBlockPack *pmbp = pm->pmb_pack;
+  IOWrapper binfile;
+  // read parameters from binary file
+  std::string bin_file = pin->GetString("problem", "bin_file");
+  binfile.Open(bin_file.c_str(), IOWrapper::FileMode::read);
+
+  //--- STEP 1.  All ranks read data over all MeshBlocks (5D arrays) in parallel
+  std::cout << "Read data" << std::endl;
+  // capture variables for kernel
+  auto &indcs = pm->mb_indcs;
+  // get spatial dimensions of arrays, including ghost zones
+  int nmb = pmbp->nmb_thispack;
+  int ng = indcs.ng;
+  int nbin1 = indcs.nx1;
+  int nbin2 = indcs.nx2;
+  int nbin3 = indcs.nx3;
+  int cells = nbin1*nbin2*nbin3;
+  // calculate total number of CC variables
+  hydro::Hydro* phydro = pmbp->phydro;
+  mhd::MHD* pmhd = pmbp->pmhd;
+  int n_vars = (pmhd != nullptr) ? pmhd->nmhd : phydro->nhydro;
+  std::size_t data_size = (cells*n_vars)*sizeof(Real);
+
+  IOWrapperSizeT headeroffset;
+  // master process gets file offset
+  if (global_variable::my_rank == 0) {
+    headeroffset = binfile.GetPosition();
+  }
+#if MPI_PARALLEL_ENABLED
+  // then broadcasts it
+  MPI_Bcast(&headeroffset, sizeof(IOWrapperSizeT), MPI_CHAR, 0, MPI_COMM_WORLD);
+#endif
+
+  // read CC data into host array
+  int mygids = pm->gids_eachrank[global_variable::my_rank];
+  IOWrapperSizeT offset_myrank = headeroffset + data_size*mygids;
+  IOWrapperSizeT myoffset = offset_myrank;
+
+  HostArray5D<Real> ccin("bin-cc-in", 1, 1, 1, 1, 1);
+
+  // calculate max/min number of MeshBlocks across all ranks
+  int nbinmbs_max = pm->nmb_eachrank[0];
+  int nbinmbs_min = pm->nmb_eachrank[0];
+  for (int i=0; i<(global_variable::nranks); ++i) {
+    nbinmbs_max = std::max(nbinmbs_max,pm->nmb_eachrank[i]);
+    nbinmbs_min = std::min(nbinmbs_min,pm->nmb_eachrank[i]);
+  }
+
+  // read data for all MeshBlocks
+  Kokkos::realloc(ccin, nmb, n_vars, nbin3, nbin2, nbin1);
+  for (int m=0;  m<nbinmbs_max; ++m) {
+    myoffset = (mygids+m)*data_size;
+    // every rank has a MB to read, so read collectively
+    if (m < nbinmbs_min) {
+      // get ptr to cell-centered MeshBlock data
+      auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
+                                    Kokkos::ALL);
+      int mbcnt = mbptr.size();
+      if (binfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset) != mbcnt) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "CC data not read correctly from binary file, "
+                  << "binary file is broken." << std::endl;
+        exit(EXIT_FAILURE);
+      }
+    // some ranks are finished writing, so use non-collective write
+    } else if (m < pm->nmb_thisrank) {
+      // get ptr to MeshBlock data
+      auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
+                                    Kokkos::ALL);
+      int mbcnt = mbptr.size();
+      if (binfile.Read_Reals_at(mbptr.data(), mbcnt, myoffset) != mbcnt) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "CC data not read correctly from binary file, "
+                  << "binary file is broken." << std::endl;
+        exit(EXIT_FAILURE);
+      }
+    }
+  }
+
+  // Copy data to device
+  // Use HostMirror because subview is not contiguous
+  auto w0 = (pmhd != nullptr) ? pmhd->w0 : phydro->w0;
+  DvceArray5D<Real>::HostMirror host_w0 = Kokkos::create_mirror(w0);
+  auto w0_slice = Kokkos::subview(host_w0, std::make_pair(0,nmb),
+                  std::make_pair(0,n_vars), Kokkos::make_pair(ng,ng+nbin3),
+                  Kokkos::make_pair(ng,ng+nbin2), Kokkos::make_pair(ng,ng+nbin1));
+  Kokkos::deep_copy(w0_slice, ccin);
+  Kokkos::deep_copy(w0, host_w0);
+
+  binfile.Close();
+  return;
+}
+
+
+
 
 //----------------------------------------------------------------------------------------
 //! \fn ReadFromRestart
@@ -1385,10 +1425,6 @@ void RadialBoundary(Mesh *pm) {
   auto &d_arr = psn_ti->dens_arr;
 
 
-  // Parameters if we are restarting from a rstfile 
-  auto &log_d_arr_rstfile = psn_ti->logdens_arr_rstfile;
-  auto &log_p_arr_rstfile = psn_ti->logpres_arr_rstfile;
-  bool rstfile_flag = psn_ti->rstfile_flag;
   int bins_heat = psn_ti->bins_heat;
   Real logr0 = psn_ti->logr_heat;
   Real logh = psn_ti->logh_heat;
@@ -1464,11 +1500,6 @@ void RadialBoundary(Mesh *pm) {
       Real rho = DensFnDevice(x,d_arr);
       Real eint = 0.5*k0*(1.0+pow(x,xi))*pow(rho,gamma)/gm1;
       
-      if(rstfile_flag){
-        rho = GetRadialVar(log_d_arr_rstfile,rad,logr0,logh,bins_heat);
-        eint= GetRadialVar(log_p_arr_rstfile,rad,logr0,logh,bins_heat)*gm1;
-      }
-
       // apply initial conditions to boundary cells
       if (rad < rbin || rad > rbout) {
         HydCons1D u;
@@ -3633,6 +3664,47 @@ void Diagnostic(Mesh *pm) {
     std::cout << "dxmax = " << dxmax << std::endl;
   }
   return;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn InnerRefine
+//! \brief User-defined refinement condition(s)
+
+void InnerRefine(MeshBlockPack* pmbp) {
+  // capture variables for kernels
+  Mesh *pm = pmbp->pmesh;
+  auto &size = pmbp->pmb->mb_size;
+  auto &indcs = pm->mb_indcs;
+  int &is = indcs.is, nx1 = indcs.nx1;
+  int &js = indcs.js, nx2 = indcs.nx2;
+  int &ks = indcs.ks, nx3 = indcs.nx3;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+
+  // check (on device) Hydro/MHD refinement conditions over all MeshBlocks
+  auto refine_flag_ = pm->pmr->refine_flag;
+  Real &rin = psn_ti->r_in_new;
+  int nmb = pmbp->nmb_thispack;
+  int mbs = pm->gids_eachrank[global_variable::my_rank];
+  if (global_variable::my_rank == 0) {printf("InnerRefine\n");}
+  auto &w0 = (pmbp->phydro != nullptr)? pmbp->phydro->w0 : pmbp->pmhd->w0;
+  par_for_outer("InnerRefineCond",DevExeSpace(), 0, 0, 0, (nmb-1),
+  KOKKOS_LAMBDA(TeamMember_t tmember, const int m) {
+    Real dx1 = size.d_view(m).dx1;
+    Real dx2 = size.d_view(m).dx2;
+    Real dx3 = size.d_view(m).dx3;
+    Real &x1min = size.d_view(m).x1min;
+    Real &x1max = size.d_view(m).x1max;
+    Real &x2min = size.d_view(m).x2min;
+    Real &x2max = size.d_view(m).x2max;
+    Real &x3min = size.d_view(m).x3min;
+    Real &x3max = size.d_view(m).x3max;
+    Real ax1min = x1min*x1max>0.0? fmin(fabs(x1min), fabs(x1max)) : 0.0;
+    Real ax2min = x2min*x2max>0.0? fmin(fabs(x2min), fabs(x2max)) : 0.0;
+    Real ax3min = x3min*x3max>0.0? fmin(fabs(x3min), fabs(x3max)) : 0.0;
+    Real rad_min = sqrt(SQR(ax1min)+SQR(ax2min)+SQR(ax3min));
+    if (rad_min < rin) {refine_flag_.d_view(m+mbs) = 1;}
+  });
 }
 
 
