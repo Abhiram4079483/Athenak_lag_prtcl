@@ -1701,6 +1701,11 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     pdata->hdata[15] = min_z_vely;
     pdata->hdata[16] = max_z_vely;
   }
+  else{
+    for(int n=10; n<17; ++n){
+      pdata->hdata[n] = 0.0;
+    }
+  }
   if (nscalars > 0){
     pdata->hdata[17] = sum_this_mb.the_array[17];
     pdata->hdata[18] = sum_this_mb.the_array[18];
