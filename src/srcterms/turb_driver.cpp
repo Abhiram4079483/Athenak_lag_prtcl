@@ -59,7 +59,8 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   // driving type - 0 for 3D isotropic, 1 for xy plane
   driving_type = pin->GetOrAddInteger("turb_driving", "driving_type", 0);
   // min kz zero should be 0 for including kz modes and 1 for not including
-  min_kz_zero = pin->GetOrAddInteger("turb_driving", "min_kz_zero", 0);
+  min_kz = pin->GetOrAddInteger("turb_driving", "min_kz", 0);
+  max_kz = pin->GetOrAddInteger("turb_driving", "max_kz", nhigh);
   // power-law exponent for isotropic driving
   expo = pin->GetOrAddReal("turb_driving", "expo", 5.0/3.0);
   exp_prp = pin->GetOrAddReal("turb_driving", "exp_prp", 5.0/3.0);
@@ -96,7 +97,7 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   Real nsqr;
   for (nkx = 0; nkx <= nhigh; nkx++) {
     for (nky = 0; nky <= nhigh; nky++) {
-      for (nkz = min_kz_zero; nkz <= nhigh; nkz++) {
+      for (nkz = min_kz; nkz <= max_kz; nkz++) {
         if (nkx == 0 && nky == 0 && nkz == 0) continue;
         nsqr = 0.0;
         bool flag_prl = true;
@@ -195,7 +196,7 @@ void TurbulenceDriver::Initialize() {
   Real nhigh_sqr = nhigh*nhigh;
   for (nkx = 0; nkx <= nhigh; nkx++) {
     for (nky = 0; nky <= nhigh; nky++) {
-      for (nkz = min_kz_zero; nkz <= nhigh; nkz++) {
+      for (nkz = min_kz; nkz <= max_kz; nkz++) {
         if (nkx == 0 && nky == 0 && nkz == 0) continue;
         nsqr = 0.0;
         bool flag_prl = true;
@@ -378,7 +379,7 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
 
       for (nkx = 0; nkx <= nhigh; nkx++) {
         for (nky = 0; nky <= nhigh; nky++) {
-          for (nkz = min_kz_zero; nkz <= nhigh; nkz++) {
+          for (nkz = min_kz; nkz <= max_kz; nkz++) {
             if (nkx == 0 && nky == 0 && nkz == 0) continue;
             norm = 0.0;
             nsqr = 0.0;
