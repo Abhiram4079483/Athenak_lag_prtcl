@@ -441,13 +441,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   Real grav = psn_ti->grav;
 
 
-  // Initialize Hydro variables -------------------------------
+  // Initialize Hydro/MHD variables -------------------------------
   if (pmbp->phydro != nullptr || pmbp->pmhd != nullptr) {
-    auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
-    auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-    int &nscalars = (pmbp->pmhd != nullptr) ?
-                  pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
-    int &nfluid = (pmbp->pmhd != nullptr) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
+    auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+    auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+    int &nscalars = (is_mhd) ? pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
+    int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
     Real gamma = eos.gamma;
     Real gm1 = eos.gamma - 1.0;
     auto &d_arr = psn_ti->dens_arr;
@@ -2086,24 +2085,23 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   for (int n=0; n<nhist_user; ++n) {
     pdata->label[n] = data_label[n];
   }
-
-  const EOS_Data &eos = (pm->pmb_pack->pmhd != nullptr) ?
-                  pm->pmb_pack->pmhd->peos->eos_data : pm->pmb_pack->phydro->peos->eos_data;
+  MeshBlockPack *pmbp = pm->pmb_pack;
+  const EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+                  pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gm1 = eos.gamma - 1.0;
   Real gamma = eos.gamma;
   // capture class variables for kernel
-  auto pmbp = pm->pmb_pack;
   auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
   auto &u0_ = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto &size = pm->pmb_pack->pmb->mb_size;
+  auto &size = pmbp->pmb->mb_size;
 
   // loop over all MeshBlocks in this pack
-  auto &indcs = pm->pmb_pack->pmesh->mb_indcs;
+  auto &indcs = pmbp->pmesh->mb_indcs;
   int is = indcs.is; int nx1 = indcs.nx1;
   int js = indcs.js; int nx2 = indcs.nx2;
   int ks = indcs.ks; int nx3 = indcs.nx3;
-  const int nmkji = (pm->pmb_pack->nmb_thispack)*nx3*nx2*nx1;
+  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   array_sum::GlobalSum sum_this_mb;
@@ -2118,12 +2116,12 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   Real r_width_cool = psn_ti->r_width_cool; // parameter for window function to be applied on the cooling
 
   // // For calculating the cooling rate
-  Real temp_unit = pm->pmb_pack->punit->temperature_cgs();
-  Real n_unit = pm->pmb_pack->punit->density_cgs()/pm->pmb_pack->punit->mu()
-                /pm->pmb_pack->punit->atomic_mass_unit_cgs;
-  Real cooling_unit = pm->pmb_pack->punit->pressure_cgs()/pm->pmb_pack->punit->time_cgs()
+  Real temp_unit = pmbp->punit->temperature_cgs();
+  Real n_unit = pmbp->punit->density_cgs()/pmbp->punit->mu()
+                /pmbp->punit->atomic_mass_unit_cgs;
+  Real cooling_unit = pmbp->punit->pressure_cgs()/pmbp->punit->time_cgs()
                       /n_unit/n_unit;
-  Real T_floor_cool_cgs = psn_ti->T_floor_cool*pm->pmb_pack->punit->temperature_cgs();
+  Real T_floor_cool_cgs = psn_ti->T_floor_cool*pmbp->punit->temperature_cgs();
   Real T_cold = psn_ti->T_cold;
   Real T_hot  = psn_ti->T_hot;
 
@@ -3457,8 +3455,8 @@ void Diagnostic(Mesh *pm) {
   EOS_Data &eos_data = (pmbp->pmhd != nullptr) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
 
-  auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  const auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  const auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
 
 
   int &nscalars = (pmbp->pmhd != nullptr) ?
