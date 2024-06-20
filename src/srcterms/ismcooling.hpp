@@ -99,5 +99,4 @@ Real ISMCoolFn(Real temp, Real tfloor) {
   if(temp >= tfloor) return pow(10.0,logcool);
   else return pow(10.0,logcool)*exp(-1.0e1*pow(tfloor/temp,4.0)); 
 }
-
 #endif // SRCTERMS_ISMCOOLING_HPP_
