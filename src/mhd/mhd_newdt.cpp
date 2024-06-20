@@ -162,9 +162,7 @@ TaskStatus MHD::NewTimeStep(Driver *pdriver, int stage) {
     pcond->NewTimeStep(w0, peos->eos_data);
   }
   // compute source terms timestep
-  if (psrc->source_terms_enabled) {
-    psrc->NewTimeStep(w0, peos->eos_data);
-  }
+  psrc->NewTimeStep(w0, peos->eos_data);
 
   // compute user defined timestep
   if (pmy_pack->pmesh->pgen->user_dt) {
