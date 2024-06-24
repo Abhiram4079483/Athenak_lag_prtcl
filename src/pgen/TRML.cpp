@@ -1607,11 +1607,11 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 
 
     array_sum::GlobalSum hvars;
-    if (fabs(x3v-lxmax3) < 1e-6) {
+    if (fabs(x3v-lxmax3) < dz) {
       hvars.the_array[0] = dens*dA*velz; // top mass flux
       hvars.the_array[1] = (etot+work)*dA*velz; // top energy flux
     }
-    else if (fabs(x3v-lxmin3) < 1e-6) {
+    else if (fabs(x3v-lxmin3) < dz) {
       hvars.the_array[2] = dens*dA*velz;
     }
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
