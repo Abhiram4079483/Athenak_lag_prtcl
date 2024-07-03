@@ -295,7 +295,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         }
         myoffset += data_size;
 
-      // some ranks are finished writing, so use non-collective write
+      // some ranks are finished reading, so use non-collective read
       } else if (m < pm->nmb_thisrank) {
         // get ptr to MeshBlock data
         auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
