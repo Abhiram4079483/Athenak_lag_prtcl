@@ -579,6 +579,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   auto &size = pmy_pack->pmb->mb_size;
+  auto &eos = peos->eos_data;
 
   // Copy values of force_tmp1 into force array
   // perform operations such as normalisation,
@@ -727,8 +728,10 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
       u0(m,IM1,k,j,i) += den*a1*bdt;
       u0(m,IM2,k,j,i) += den*a2*bdt;
       u0(m,IM3,k,j,i) += den*a3*bdt;
-      u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
-      // u0(m,IEN,k,j,i) += Fv*den*bdt;
+      if (eos.is_ideal) {
+        u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+        // u0(m,IEN,k,j,i) += Fv*den*bdt;
+      }
 
       if (flag_twofl) {
         den = u0_(m,IDN,k,j,i);
@@ -744,7 +747,6 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
     if (flag_relativistic) {
       if (pmy_pack->pmhd != nullptr) {
         auto &b = *bcc0;
-        auto &eos = peos->eos_data;
 
         par_for("net_mom_4",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
         KOKKOS_LAMBDA(int m, int k, int j, int i) {
