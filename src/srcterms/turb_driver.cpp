@@ -292,7 +292,7 @@ void TurbulenceDriver::Initialize() {
 void TurbulenceDriver::IncludeInitializeModesTask(std::shared_ptr<TaskList> tl,
                                                   TaskID start) {
   auto id_init = tl->AddTask(&TurbulenceDriver::InitializeModes, this, start);
-  auto id_add = tl->AddTask(&TurbulenceDriver::AddForcing, this, id_init);
+  // auto id_add = tl->AddTask(&TurbulenceDriver::AddForcing, this, id_init);
   return;
 }
 
@@ -602,7 +602,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
 
   // if (global_variable::my_rank == 0) std::cout << " norm_factor = " << norm_factor << std::endl;
 
-  if (beta_dt > 1e-5 && ((current_time < tdriv_duration) || turb_flag != 1))
+  if ((current_time < tdriv_duration) || turb_flag != 1)
   {
     // Update the forcing and add momentum and energy only if the driving is continuous or t < tdriv_duration
 
