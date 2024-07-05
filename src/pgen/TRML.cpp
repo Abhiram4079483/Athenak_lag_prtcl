@@ -33,7 +33,7 @@
 #include "units/units.hpp"
 #include "utils/random.hpp"
 #include "srcterms/turb_driver.hpp"
-#include "turb_init.hpp"
+// #include "turb_init.hpp"
 // #include "srcterms/TurbGen.h"
 
 #include <Kokkos_Random.hpp>
