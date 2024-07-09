@@ -234,6 +234,7 @@ void MeshBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
       std::size_t myoffset=header_offset+data_size*ns_mbs;
       binfile.Write_any_type_at_all(data,(data_size*nb_mbs),myoffset,"byte");
     } else {
+      // Todo @rajsekhar33 This part doesn't work on Lumi yet
       // write data over each MeshBlock sequentially and in parallel
       // calculate max/min number of MeshBlocks across all ranks
       noutmbs_max = pm->nmb_eachrank[0];
