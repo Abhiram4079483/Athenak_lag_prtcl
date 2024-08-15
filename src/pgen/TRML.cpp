@@ -124,7 +124,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
        << "but no <hydro> or <mhd> block in input file" << std::endl;
     exit(EXIT_FAILURE);
   }
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  EOS_Data &eos = (is_mhd) ?
                 pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   Real lz_max = pmy_mesh_->mesh_size.x3max;
   Real lz_min = pmy_mesh_->mesh_size.x3min;
@@ -285,13 +287,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   if (pmbp->phydro != nullptr || pmbp->pmhd != nullptr) {
 
     // Initialize Hydro/MHD variables -------------------------------
-    auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
-    auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-    EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+    auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+    auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+    EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
-    int &nscalars = (pmbp->pmhd != nullptr) ?
+    int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
-    int &nfluid = (pmbp->pmhd != nullptr) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
+    int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
     Real gm1 = eos.gamma - 1.0;
     auto &size = pmbp->pmb->mb_size;
 
@@ -321,30 +323,48 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       }
     });
     // Convert primitives to conserved
-    if (pmbp->phydro != nullptr) {
+    if (is_hydro) {
       pmbp->phydro->peos->PrimToCons(w0, u0, is, ie, js, je, ks, ke);
     }
-    else if (pmbp->pmhd != nullptr) {
+    else if (is_mhd) {
       if (global_variable::my_rank == 0) {
         std::cout << "Now initializing MHD (only) variables." << "\n";
       }
+      bool uni_mag, tanh_mag, sin_mag;
+      std::string B_z_prof = pin->GetOrAddString("time", "B_z_prof", "uni");  // magnetic field profile
+      if(B_z_prof == "uni") uni_mag = true;
+      else if(B_z_prof == "tanh") tanh_mag = true;
+      else if(B_z_prof == "sin") sin_mag = true;
       Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
-      int B_direction = pin->GetOrAddInteger("problem", "B_direction", 0); // 0 = x, 1 = y, 2 = z
+      Real B_z_thickness = pin->GetOrAddReal("problem", "B_z_thickness", smoothing_thickness);
+      int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
       auto b0 = pmbp->pmhd->b0;
       auto &bcc0 = pmbp->pmhd->bcc0;
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        b0.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta): 0.0;
-        b0.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta): 0.0;
-        b0.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta): 0.0;
+        Real z_weight = 0.0;
+        if(uni_mag){
+          z_weight = 1.0;
+        }
+        else if(tanh_mag){
+          Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
+          z_weight = std::tanh((x3v-z_interface)/B_z_thickness);
+        }
+        else if(sin_mag){
+          Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
+          z_weight = std::sin(M_PI*(x3v-z_interface)/B_z_thickness);
+        }
+        b0.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        b0.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        b0.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
 
-        if (i==ie) b0.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/beta): 0.0;
-        if (j==je) b0.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta): 0.0;
-        if (k==ke) b0.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta): 0.0;
+        if (i==ie) b0.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (j==je) b0.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (k==ke) b0.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
 
-        bcc0(m,IBX,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta): 0.0;
-        bcc0(m,IBY,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta): 0.0;
-        bcc0(m,IBZ,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta): 0.0;
+        bcc0(m,IBX,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        bcc0(m,IBY,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        bcc0(m,IBZ,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
       });
       // Convert primitives to conserved
       pmbp->pmhd->peos->PrimToCons(w0, bcc0, u0, is, ie, js, je, ks, ke);
@@ -374,15 +394,17 @@ void UserZBoundaryConditions(Mesh *pm) {
 
   auto &mb_bcs = pmbp->pmb->mb_bcs;
   auto &size = pmbp->pmb->mb_size;
+  bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
 
   Real rho_0 = ptrml->rho_0;
   Real pgas_0 = ptrml->pgas_0;
   Real velocity = ptrml->velocity;
   // Initialize Hydro/MHD variables -------------------------------
   int nmb = pmbp->nmb_thispack;
-  auto u0_ = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto w0_ = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  auto u0_ = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto w0_ = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   int nvar = u0_.extent_int(1);
 
@@ -399,7 +421,7 @@ void UserZBoundaryConditions(Mesh *pm) {
   Real min_dens = std::numeric_limits<Real>::max();
   Real max_temp = std::numeric_limits<Real>::min();
 
-  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  
 
   auto gm1 = eos.gamma - 1.0;
   Real use_e = eos.use_e;
@@ -407,10 +429,10 @@ void UserZBoundaryConditions(Mesh *pm) {
   // x3-Boundary
   // ConsToPrim over all x3 ghost zones *and* at the innermost/outermost x3-active zones
   // of Meshblocks, even if Meshblock face is not at the edge of computational domain
-  if (pmbp->phydro != nullptr) {
+  if (is_hydro) {
     pmbp->phydro->peos->ConsToPrim(u0_,w0_,false,0,(n1-1),0,(n2-1),ks-ng,ks);
     pmbp->phydro->peos->ConsToPrim(u0_,w0_,false,0,(n1-1),0,(n2-1),ke,ke+ng);
-  } else if (pmbp->pmhd != nullptr) {
+  } else if (is_mhd) {
     auto &b0 = pmbp->pmhd->b0;
     auto &bcc = pmbp->pmhd->bcc0;
     pmbp->pmhd->peos->ConsToPrim(u0_,b0,w0_,bcc,false,0,(n1-1),0,(n2-1),ks-ng,ks);
@@ -460,7 +482,7 @@ void UserZBoundaryConditions(Mesh *pm) {
 
   // Now B-fields
   // Set x3-BCs on b0 and bcc0 if Meshblock face is at the edge of computational domain
-  if (pmbp->pmhd != nullptr) {
+  if (is_mhd) {
     auto &b0 = pmbp->pmhd->b0;
     auto &bcc_ = pmbp->pmhd->bcc0;
     par_for("noinflow_field_x3", DevExeSpace(),0,(nmb-1),0,(n2-1),0,(n1-1),
@@ -503,10 +525,10 @@ void UserZBoundaryConditions(Mesh *pm) {
     });
   }
   // PrimToCons on x3 ghost zones 
-  if (pmbp->phydro != nullptr) {
+  if (is_hydro) {
     pmbp->phydro->peos->PrimToCons(w0_,u0_,0,(n1-1),0,(n2-1),ks-ng,ks-1);
     pmbp->phydro->peos->PrimToCons(w0_,u0_,0,(n1-1),0,(n2-1),ke+1,ke+ng);
-  } else if (pmbp->pmhd != nullptr) {
+  } else if (is_mhd) {
     auto &bcc0_ = pmbp->pmhd->bcc0;
     pmbp->pmhd->peos->PrimToCons(w0_,bcc0_,u0_,0,(n1-1),0,(n2-1),ks-ng,ks-1);
     pmbp->pmhd->peos->PrimToCons(w0_,bcc0_,u0_,0,(n1-1),0,(n2-1),ke+1,ke+ng);
@@ -517,9 +539,9 @@ void UserZBoundaryConditions(Mesh *pm) {
 
   // if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) {
 
-  //   // if (pmbp->phydro != nullptr) {
+  //   // if (is_hydro) {
   //   //   pmbp->phydro->peos->ConsToPrim(u0_,w0_,false,0,(n1-1),0,(n2-1),0,(n3-1));
-  //   // } else if (pmbp->pmhd != nullptr) {
+  //   // } else if (is_mhd) {
   //   //   auto &b0 = pmbp->pmhd->b0;
   //   //   auto &bcc = pmbp->pmhd->bcc0;
   //   //   pmbp->pmhd->peos->ConsToPrim(u0_,b0,w0_,bcc,false,0,(n1-1),0,(n2-1),0,(n3-1));
@@ -632,9 +654,9 @@ void UserZBoundaryConditions(Mesh *pm) {
   //     });
   //   }
   //   // Now PrimToCons 
-  //   // if (pmbp->phydro != nullptr) {
+  //   // if (is_hydro) {
   //   //   pmbp->phydro->peos->PrimToCons(w0_,u0_,0,(n1-1),0,(n2-1),0,(n3-1));
-  //   // } else if (pmbp->pmhd != nullptr) {
+  //   // } else if (is_mhd) {
   //   //   auto &bcc0_ = pmbp->pmhd->bcc0;
   //   //   pmbp->pmhd->peos->PrimToCons(w0_,bcc0_,u0_,0,(n1-1),0,(n2-1),0,(n3-1));
   //   // }
@@ -659,9 +681,11 @@ void UserTimeStep(Mesh *pm){
   Real dtnew_loc = static_cast<Real>(std::numeric_limits<float>::max());
   auto &size = pmbp->pmb->mb_size;
 
-  auto u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+
+  auto u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gamma = eos.gamma;
@@ -734,9 +758,10 @@ void UserTimeStep(Mesh *pm){
 // NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
 void AddUserSrcs(Mesh *pm, const Real bdt) {
   MeshBlockPack *pmbp = pm->pmb_pack;
-  DvceArray5D<Real> &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  const DvceArray5D<Real> &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
-  const EOS_Data &eos_data = (pmbp->pmhd != nullptr) ?
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  DvceArray5D<Real> &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  const DvceArray5D<Real> &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  const EOS_Data &eos_data = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   if (ptrml->adjust_temp_floor) AdjustTempTFloor(pm,bdt,u0,w0,eos_data);
   if (pm->time > ptrml->t_cool_start) {
@@ -1017,8 +1042,9 @@ void UserRefine(MeshBlockPack* pmbp) {
   auto refine_flag_ = pm->pmr->refine_flag;
   int nmb = pmbp->nmb_thispack;
   int mbs = pm->gids_eachrank[global_variable::my_rank];
-
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gm1 = eos.gamma - 1.0;
@@ -1029,9 +1055,9 @@ void UserRefine(MeshBlockPack* pmbp) {
   Real vel2_rms_threshold = ptrml->vel2_rms_threshold;
   Real T_max_threshold = ptrml->T_max_threshold;
   Real T_min_threshold = ptrml->T_min_threshold;
-  if ((pmbp->phydro != nullptr) || (pmbp->pmhd != nullptr)) {
+  if ((is_hydro) || (is_mhd)) {
     // if (global_variable::my_rank == 0) {printf("UserRefine\n");}
-    auto &w0 = (pmbp->phydro != nullptr)? pmbp->phydro->w0 : pmbp->pmhd->w0;
+    auto &w0 = (is_hydro)? pmbp->phydro->w0 : pmbp->pmhd->w0;
     par_for_outer("RefineCond",DevExeSpace(), 0, 0, 0, (nmb-1),
     KOKKOS_LAMBDA(TeamMember_t tmember, const int m) {
       // density ratio threshold between neighbouring cells
@@ -1123,7 +1149,9 @@ void FrameTracking(Mesh *pm) {
   const int nji  = nx2*nx1;
   auto &size = pmbp->pmb->mb_size;
   Real cfl_no = pm->cfl_no;
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gamma = eos.gamma;
@@ -1146,8 +1174,8 @@ void FrameTracking(Mesh *pm) {
   Real x3min_mesh = pm->mesh_size.x3min;
   Real x3max_mesh = pm->mesh_size.x3max;
 
-  auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
 
   Kokkos::parallel_reduce("frametracking", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, Real &massft_, Real &mean_z_ft_, Real &mean_velz_ft_, Real &min_z_ft_, Real &max_z_ft_) {
@@ -1230,9 +1258,9 @@ void FrameTracking(Mesh *pm) {
       w0(m,IVZ,k,j,i) += vel_z_shift;
     });
     // Now PrimToCons 
-    if (pmbp->phydro != nullptr) {
+    if (is_hydro) {
       pmbp->phydro->peos->PrimToCons(w0,u0,0,(n1-1),0,(n2-1),0,(n3-1));
-    } else if (pmbp->pmhd != nullptr) {
+    } else if (is_mhd) {
       auto &bcc0 = pmbp->pmhd->bcc0;
       pmbp->pmhd->peos->PrimToCons(w0,bcc0,u0,0,(n1-1),0,(n2-1),0,(n3-1));
     }
@@ -1261,11 +1289,12 @@ void Diagnostic(Mesh *pm) {
   const int nji  = nx2*nx1;
   auto &size = pmbp->pmb->mb_size;
   Real cfl_no = pm->cfl_no;
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
 
-  auto &u0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
-  auto &w0 = (pmbp->pmhd != nullptr) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
+  auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
 
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
@@ -1397,9 +1426,9 @@ void Diagnostic(Mesh *pm) {
      Kokkos::Max<Real>(max_z_shear),
      Kokkos::Min<Real>(min_z_vely),
      Kokkos::Max<Real>(max_z_vely));
-  Real dt_hyd  = (pmbp->pmhd != nullptr) ? pmbp->pmhd->dtnew        : pmbp->phydro->dtnew;
-  Real dt_cond = (pmbp->pmhd != nullptr) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
-  Real dt_src  = (pmbp->pmhd != nullptr) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
+  Real dt_hyd  = (is_mhd) ? pmbp->pmhd->dtnew        : pmbp->phydro->dtnew;
+  Real dt_cond = (is_mhd) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
+  Real dt_src  = (is_mhd) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
   Real dt_user  = pmbp->pmesh->pgen->dtnew;
 #if MPI_PARALLEL_ENABLED
   Real m_min[12] = {dtnew,min_dens,min_vtot,min_temp,min_eint,dt_hyd,dt_cond,dt_src,dt_user,min_z_peak,min_z_shear,min_z_vely};
@@ -1470,9 +1499,10 @@ void Diagnostic(Mesh *pm) {
 
 void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   MeshBlockPack *pmbp = pm->pmb_pack;
-  int &nscalars = (pmbp->pmhd != nullptr) ?
+  bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
+  int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
-  int &nfluid = (pmbp->pmhd != nullptr) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
+  int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
   int nuser = 17;
   if (nscalars>0) nuser = 19;
   pdata->nhist = nuser;
@@ -1505,7 +1535,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     pdata->label[18] = "scalar_xener ";
   }
 
-  EOS_Data &eos = (pmbp->pmhd != nullptr) ?
+  EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
 
   Real use_e = eos.use_e;
