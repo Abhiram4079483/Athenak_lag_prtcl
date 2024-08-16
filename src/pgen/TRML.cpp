@@ -132,9 +132,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   Real lz_min = pmy_mesh_->mesh_size.x3min;
 
   // Read general parameters from input file
-  ptrml->gamma_adi         = pin->GetReal("hydro",   "gamma");
-  ptrml->dfloor            = pin->GetReal("hydro",   "dfloor");
-  ptrml->pfloor            = pin->GetReal("hydro",   "pfloor");
+  ptrml->gamma_adi         = eos.gamma;
+  ptrml->dfloor            = eos.dfloor;
+  ptrml->pfloor            = eos.pfloor;
   Real number_density      = pin->GetOrAddReal("problem", "n0", 0.1);
   Real rho_0               = pin->GetReal("problem", "rho_0");
   ptrml->rho_0             = rho_0;
