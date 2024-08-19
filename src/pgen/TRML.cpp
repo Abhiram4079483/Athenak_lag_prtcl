@@ -240,6 +240,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   int nx1 = indcs.nx1;
   int nx2 = indcs.nx2;
   int nx3 = indcs.nx3;
+
+  int &ng = indcs.ng;
+  int n1m1 = indcs.nx1 + 2*ng - 1;
+  int n2m1 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng - 1) : 0;
+  int n3m1 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng - 1) : 0;
+
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
@@ -330,6 +336,23 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       if (global_variable::my_rank == 0) {
         std::cout << "Now initializing MHD (only) variables." << "\n";
       }
+      auto &b0_ = pmbp->pmhd->b0;
+      auto &bcc0_ = pmbp->pmhd->bcc0;
+
+      // First initialize fields to zero
+      par_for("pgen_bondi_bfield", DevExeSpace(), 0,nmb1,0,n3m1,0,n2m1,0,n1m1,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        b0_.x1f(m,k,j,i) = 0.0;
+        if (i==n1m1) b0_.x1f(m,k,j,i+1) = 0.0;
+        b0_.x2f(m,k,j,i) = 0.0;
+        if (j==n2m1) b0_.x2f(m,k,j+1,i) = 0.0;
+        b0_.x3f(m,k,j,i) = 0.0;
+        if (k==n3m1) b0_.x3f(m,k+1,j,i) = 0.0;
+        bcc0_(m,IBX,k,j,i) = 0.0;
+        bcc0_(m,IBY,k,j,i) = 0.0;
+        bcc0_(m,IBZ,k,j,i) = 0.0;
+      });
+
       bool uni_mag, tanh_mag, sin_mag;
       std::string B_z_prof = pin->GetOrAddString("time", "B_z_prof", "uni");  // magnetic field profile
       if(B_z_prof == "uni") uni_mag = true;
@@ -338,8 +361,6 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
       Real B_z_thickness = pin->GetOrAddReal("problem", "B_z_thickness", smoothing_thickness);
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
-      auto b0 = pmbp->pmhd->b0;
-      auto &bcc0 = pmbp->pmhd->bcc0;
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
         Real z_weight = 0.0;
@@ -354,20 +375,24 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
           Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
           z_weight = std::sin(M_PI*(x3v-z_interface)/B_z_thickness);
         }
-        b0.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        b0.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        b0.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
 
-        if (i==ie) b0.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        if (j==je) b0.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        if (k==ke) b0.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
 
-        bcc0(m,IBX,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        bcc0(m,IBY,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        bcc0(m,IBZ,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+      });
+      par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        bcc0_(m,IBX,k,j,i) = 0.5*(b0_.x1f(m,k,j,i) + b0_.x1f(m,k  ,j  ,i+1));
+        bcc0_(m,IBY,k,j,i) = 0.5*(b0_.x2f(m,k,j,i) + b0_.x2f(m,k  ,j+1,i  ));
+        bcc0_(m,IBZ,k,j,i) = 0.5*(b0_.x3f(m,k,j,i) + b0_.x3f(m,k+1,j  ,i  ));
+
       });
       // Convert primitives to conserved
-      pmbp->pmhd->peos->PrimToCons(w0, bcc0, u0, is, ie, js, je, ks, ke);
+      pmbp->pmhd->peos->PrimToCons(w0, bcc0_, u0, 0, n1m1, 0, n2m1, 0, n3m1);
     }
     if (global_variable::my_rank == 0) {
       std::cout << "Hydro/MHD variables initialization done" << "\n";
@@ -1123,6 +1148,7 @@ void UserRefine(MeshBlockPack* pmbp) {
 // ! \brief Function called in hydro or mhd tasks in "after_timeintegrator" stage
 void UserWorkInLoop(Mesh *pm) {
   // Frame tracking
+
   if (ptrml->ndiag>0 && pm->ncycle % ptrml->ndiag == 0) {
     Diagnostic(pm);
   }
@@ -1543,7 +1569,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   Real gamma = eos.gamma;
   // capture class variables for kernel
   //auto &u0_ = pmbp->phydro->u0;
-  auto &w0 = pmbp->phydro->w0;
+  auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
   auto &size = pmbp->pmb->mb_size;
 
   // loop over all MeshBlocks in this pack
