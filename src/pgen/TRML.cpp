@@ -1321,6 +1321,8 @@ void Diagnostic(Mesh *pm) {
 
   auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
   auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
+  DvceArray5D<Real> bcc0; // Initialize as an empty view
+  if(is_mhd) bcc0 = pmbp->pmhd->bcc0;
 
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
@@ -1349,6 +1351,7 @@ void Diagnostic(Mesh *pm) {
   Real tot_mass = 0.;
   Real tot_eint = 0.;
   Real tot_vsq = 0.0;
+  Real tot_bsq = 0.0;
   Real tot_vol = 0.0;
 
   Real min_z_peak = 10.0;
@@ -1366,7 +1369,7 @@ void Diagnostic(Mesh *pm) {
   Kokkos::parallel_reduce("diagnostic", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, Real &min_dt, Real &min_d, Real &min_v, Real &min_t,
   Real &min_e, Real &max_d, Real &max_v, Real &max_t, Real &max_e, Real &tot_m,
-  Real &tot_e, Real &totvol_, Real &totvsq_,
+  Real &tot_e, Real &totvol_, Real &totvsq_, Real &totbsq_,
   Real &min_z_peak_, Real &max_z_peak_, Real &min_z_shear_, Real &max_z_shear_,
   Real &min_z_vely_, Real &max_z_vely_) {
     // compute m,k,j,i indices of thread and call function
@@ -1415,6 +1418,9 @@ void Diagnostic(Mesh *pm) {
 
     totvol_ += vol;
     totvsq_ += vol*SQR(vtot);
+    if(is_mhd) {
+      totbsq_ += vol*(SQR(bcc0(m,IBX,k,j,i))+SQR(bcc0(m,IBY,k,j,i))+SQR(bcc0(m,IBZ,k,j,i)));
+    }
 
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
       min_z_peak_ = fmin(x3v,min_z_peak_);
@@ -1446,6 +1452,7 @@ void Diagnostic(Mesh *pm) {
      Kokkos::Sum<Real>(tot_eint),
      Kokkos::Sum<Real>(tot_vol),
      Kokkos::Sum<Real>(tot_vsq),
+     Kokkos::Sum<Real>(tot_bsq),
      Kokkos::Min<Real>(min_z_peak),
      Kokkos::Max<Real>(max_z_peak),
      Kokkos::Min<Real>(min_z_shear),
@@ -1461,15 +1468,15 @@ void Diagnostic(Mesh *pm) {
   Real m_max[7] = {max_dens,max_vtot,max_temp,max_eint,max_z_peak,max_z_shear,max_z_vely};
   Real gm_min[12];
   Real gm_max[7];
-  Real loc_sum[4] = {tot_mass,tot_eint,tot_vol,tot_vsq};
-  Real glob_sum[4];
-  for(int index=0; index<4; index++){
+  Real loc_sum[5] = {tot_mass,tot_eint,tot_vol,tot_vsq,tot_bsq};
+  Real glob_sum[5];
+  for(int index=0; index<5; index++){
     glob_sum[index]=0.0;
   }
   //MPI_Allreduce(MPI_IN_PLACE, &dtnew, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_min, gm_min, 12, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
   MPI_Allreduce(m_max, gm_max, 7, MPI_ATHENA_REAL, MPI_MAX, MPI_COMM_WORLD);
-  MPI_Allreduce(loc_sum, glob_sum, 4, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
+  MPI_Allreduce(loc_sum, glob_sum, 5, MPI_ATHENA_REAL, MPI_SUM, MPI_COMM_WORLD);
   dtnew = gm_min[0];
   min_dens = gm_min[1];
   min_vtot = gm_min[2];
@@ -1494,11 +1501,13 @@ void Diagnostic(Mesh *pm) {
   tot_eint = glob_sum[1];
   tot_vol = glob_sum[2];
   tot_vsq = glob_sum[3];
+  tot_bsq = glob_sum[4];
 #endif
   Real totcoolrate = ptrml->tot_coolrate;
   ptrml->tot_mass = tot_mass;
   // ptrml->tot_coolrate = totcoolrate;
   Real vrms = sqrt(tot_vsq/tot_vol);
+  Real brms = sqrt(tot_bsq/tot_vol);
   if (global_variable::my_rank == 0) {
     std::cout << std::setprecision(16)
               << " min_d=" << min_dens << " max_d=" << max_dens << std::endl
@@ -1509,7 +1518,7 @@ void Diagnostic(Mesh *pm) {
               << " dt_temp=" << dtnew   << " dt_hyd=" << dt_hyd << std::endl
               << " dt_cond=" << dt_cond << " dt_src=" << dt_src << std::endl
               << " dt_user=" << dt_user << " totcoolrate=" << totcoolrate << std::endl
-              << " v_rms=" << vrms << std::endl
+              << " v_rms=" << vrms << " b_rms=" << brms << std::endl
               << " min_z_peak=" << min_z_peak << std::endl << " max_z_peak=" << max_z_peak << std::endl
               << " min_z_shear=" << min_z_shear << std::endl << " max_z_shear=" << max_z_shear << std::endl
               << " min_z_vely=" << min_z_vely << std::endl << " max_z_vely=" << max_z_vely << std::endl;
