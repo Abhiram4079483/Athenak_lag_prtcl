@@ -1702,12 +1702,18 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     // be the peak cooling region
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
       // get local temperature gradient
-      Real gradTx = (w0(m,ITM,k,j,i+1)-w0(m,ITM,k,j,i-1))/(2.0*size.d_view(m).dx1)
-      Real gradTy = (w0(m,ITM,k,j+1,i)-w0(m,ITM,k,j-1,i))/(2.0*size.d_view(m).dx2)
-      Real gradTz = (w0(m,ITM,k+1,j,i)-w0(m,ITM,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      if (use_e) {
+        Real gradTx = gm1*(w0(m,ITM,k,j,i+1)/w0(m,IDN,k,j,i+1)-w0(m,ITM,k,j,i-1)/w0(m,IDN,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        Real gradTy = gm1*(w0(m,ITM,k,j+1,i)/w0(m,IDN,k,j+1,i)-w0(m,ITM,k,j-1,i)/w0(m,IDN,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        Real gradTz = gm1*(w0(m,ITM,k+1,j,i)/w0(m,IDN,k+1,j,i)-w0(m,ITM,k-1,j,i)/w0(m,IDN,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      } else {
+        Real gradTx = (w0(m,ITM,k,j,i+1)-w0(m,ITM,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        Real gradTy = (w0(m,ITM,k,j+1,i)-w0(m,ITM,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        Real gradTz = (w0(m,ITM,k+1,j,i)-w0(m,ITM,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      }
       Real gradT = sqrt(SQR(gradTx)+SQR(gradTy)+SQR(gradTz));
       // define temperature scale height
-      Real ell_T = w0(m,ITM,k+1,j,i)/(gradT);
+      Real ell_T = w0(m,ITM,k,j,i)/gradT;
       // get normal vector defined by temperature gradient
       Real nx = gradTx/gradT;
       Real ny = gradTy/gradT;
