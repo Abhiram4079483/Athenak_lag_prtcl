@@ -303,19 +303,19 @@ void TurbulenceDriver::IncludeInitializeModesTask(std::shared_ptr<TaskList> tl,
 //  Called by MeshBlockPack::AddPhysics() function
 
 void TurbulenceDriver::IncludeAddForcingTask(std::shared_ptr<TaskList> tl, TaskID start) {
-  // These must be inserted after update task, but before send_u
+  // These must be inserted after update task, but before the source terms
   if (pmy_pack->pionn == nullptr) {
     if (pmy_pack->phydro != nullptr) {
       auto id = tl->InsertTask(&TurbulenceDriver::AddForcing, this,
-                              pmy_pack->phydro->id.flux, pmy_pack->phydro->id.rkupdt);
+                              pmy_pack->phydro->id.rkupdt, pmy_pack->phydro->id.srctrms);
     }
     if (pmy_pack->pmhd != nullptr) {
       auto id = tl->InsertTask(&TurbulenceDriver::AddForcing, this,
-                              pmy_pack->pmhd->id.flux, pmy_pack->pmhd->id.rkupdt);
+                              pmy_pack->pmhd->id.rkupdt, pmy_pack->pmhd->id.srctrms);
     }
   } else {
     auto id = tl->InsertTask(&TurbulenceDriver::AddForcing, this,
-                            pmy_pack->pionn->id.n_flux, pmy_pack->pionn->id.n_rkupdt);
+                            pmy_pack->pionn->id.n_rkupdt, pmy_pack->pionn->id.n_flux);
   }
 
   return;
@@ -605,140 +605,142 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   if ((current_time < tdriv_duration) || turb_flag != 1)
   {
     // Update the forcing and add momentum and energy only if the driving is continuous or t < tdriv_duration
-
-    par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
-      force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
-      force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
-      // if (z_turb_scale_height_ > 0) {
-      //   Real &x3min = size.d_view(m).x3min;
-      //   Real &x3max = size.d_view(m).x3max;
-      //   Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-      //   force_(m,0,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
-      //   force_(m,1,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
-      //   force_(m,2,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
-      // }
-    });
-
-    if (z_turb_scale_height_ > 0) {
+    if(stage==1){ // Need to do this in only the first stage of the RK update
       par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        Real &x3min = size.d_view(m).x3min;
-        Real &x3max = size.d_view(m).x3max;
-        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
-        force_(m,0,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
-        force_(m,1,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
-        force_(m,2,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
+        force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
+        force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
+        // if (z_turb_scale_height_ > 0) {
+        //   Real &x3min = size.d_view(m).x3min;
+        //   Real &x3max = size.d_view(m).x3max;
+        //   Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+        //   force_(m,0,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        //   force_(m,1,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        //   force_(m,2,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        // }
       });
-    }
 
-    Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-    Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1,
-                                  Real &sum_t2, Real &sum_t3) {
-      // compute n,k,j,i indices of thread
-      int m = (idx)/nkji;
-      int k = (idx - m*nkji)/nji;
-      int j = (idx - m*nkji - k*nji)/nx1;
-      int i = (idx - m*nkji - k*nji - j*nx1) + is;
-      k += ks;
-      j += js;
-      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-      Real den = u0(m,IDN,k,j,i);
-      if (flag_twofl) {
-        den += u0_(m,IDN,k,j,i);
+      if (z_turb_scale_height_ > 0) {
+        par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          Real &x3min = size.d_view(m).x3min;
+          Real &x3max = size.d_view(m).x3max;
+          Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+          force_(m,0,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+          force_(m,1,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+          force_(m,2,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        });
       }
-      sum_t0 += den*vol;
-      sum_t1 += den*force_(m,0,k,j,i)*vol;
-      sum_t2 += den*force_(m,1,k,j,i)*vol;
-      sum_t3 += den*force_(m,2,k,j,i)*vol;
-    }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
-      Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
+
+      Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
+      Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1,
+                                    Real &sum_t2, Real &sum_t3) {
+        // compute n,k,j,i indices of thread
+        int m = (idx)/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is;
+        k += ks;
+        j += js;
+        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+        Real den = u0(m,IDN,k,j,i);
+        if (flag_twofl) {
+          den += u0_(m,IDN,k,j,i);
+        }
+        sum_t0 += den*vol;
+        sum_t1 += den*force_(m,0,k,j,i)*vol;
+        sum_t2 += den*force_(m,1,k,j,i)*vol;
+        sum_t3 += den*force_(m,2,k,j,i)*vol;
+      }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
+        Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
 
 
-  #if MPI_PARALLEL_ENABLED
-    Real m[4], gm[4];
-    m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
-    MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-    t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
-  #endif
+    #if MPI_PARALLEL_ENABLED
+      Real m[4], gm[4];
+      m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
+      MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
+    #endif
 
-    par_for("force_remove_net_mom", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      force_(m,0,k,j,i) -= t1/t0;
-      force_(m,1,k,j,i) -= t2/t0;
-      force_(m,2,k,j,i) -= t3/t0;
-    });
+      par_for("force_remove_net_mom", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        force_(m,0,k,j,i) -= t1/t0;
+        force_(m,1,k,j,i) -= t2/t0;
+        force_(m,2,k,j,i) -= t3/t0;
+      });
 
-    t0 = 0.0;
-    t1 = 0.0;
-    Real totvol=0.0;
-    Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
-      // compute n,k,j,i indices of thread
-      int m = (idx)/nkji;
-      int k = (idx - m*nkji)/nji;
-      int j = (idx - m*nkji - k*nji)/nx1;
-      int i = (idx - m*nkji - k*nji - j*nx1) + is;
-      k += ks;
-      j += js;
-      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      t0 = 0.0;
+      t1 = 0.0;
+      Real totvol=0.0;
+      Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
+        // compute n,k,j,i indices of thread
+        int m = (idx)/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is;
+        k += ks;
+        j += js;
+        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
 
-      Real den  = u0(m,IDN,k,j,i);
-      Real mom1 = u0(m,IM1,k,j,i);
-      Real mom2 = u0(m,IM2,k,j,i);
-      Real mom3 = u0(m,IM3,k,j,i);
-      if (flag_twofl) {
-        den  += u0_(m,IDN,k,j,i);
-        mom1 += u0_(m,IM1,k,j,i);
-        mom2 += u0_(m,IM2,k,j,i);
-        mom3 += u0_(m,IM3,k,j,i);
+        Real den  = u0(m,IDN,k,j,i);
+        Real mom1 = u0(m,IM1,k,j,i);
+        Real mom2 = u0(m,IM2,k,j,i);
+        Real mom3 = u0(m,IM3,k,j,i);
+        if (flag_twofl) {
+          den  += u0_(m,IDN,k,j,i);
+          mom1 += u0_(m,IM1,k,j,i);
+          mom2 += u0_(m,IM2,k,j,i);
+          mom3 += u0_(m,IM3,k,j,i);
+        }
+        Real a1 = force_(m,0,k,j,i);
+        Real a2 = force_(m,1,k,j,i);
+        Real a3 = force_(m,2,k,j,i);
+
+        sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*bdt*vol;
+        sum_t1 += (mom1*a1+mom2*a2+mom3*a3)*vol;
+        totvol_ += vol;
+      }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
+
+    #if MPI_PARALLEL_ENABLED
+      m[0] = t0; m[1] = t1; m[2] = totvol;
+      MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
+    #endif
+
+      t0 = std::max(t0, 1.0e-20);
+
+      Real m0 = t0;
+      Real m1 = t1;
+
+      Real s;
+      if (m1 >= 0) {
+        s = -m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
+      } else {
+        s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
       }
-      Real a1 = force_(m,0,k,j,i);
-      Real a2 = force_(m,1,k,j,i);
-      Real a3 = force_(m,2,k,j,i);
+      // s = dedt*totvol/m1;
+      // if (m0 == 0.0) s = 1.0;
+      // if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
 
-      sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*bdt*vol;
-      sum_t1 += (mom1*a1+mom2*a2+mom3*a3)*vol;
-      totvol_ += vol;
-    }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
-
-  #if MPI_PARALLEL_ENABLED
-    m[0] = t0; m[1] = t1; m[2] = totvol;
-    MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-    t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
-  #endif
-
-    t0 = std::max(t0, 1.0e-20);
-
-    Real m0 = t0;
-    Real m1 = t1;
-
-    Real s;
-    if (m1 >= 0) {
-      s = -m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
-    } else {
-      s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
-    }
-    // s = dedt*totvol/m1;
-    // if (m0 == 0.0) s = 1.0;
-    // if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
-
-    // if (global_variable::my_rank == 0){
-    //   std::cout << m0 << ", scaling_factor = " << s << std::endl <<
-    //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
-    //   std::cout << " beta dt = " << beta << std::endl;
-    //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
-    //   std::cout << " initial scaling factor = " << sqrt(dedt/m0) << std::endl;
-    // }
-    par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      force_(m,0,k,j,i) *= s;
-      force_(m,1,k,j,i) *= s;
-      force_(m,2,k,j,i) *= s;
-    });
-
+      // if (global_variable::my_rank == 0){
+      //   std::cout << m0 << ", scaling_factor = " << s << std::endl <<
+      //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
+      //   std::cout << " beta dt = " << beta << std::endl;
+      //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
+      //   std::cout << " initial scaling factor = " << sqrt(dedt/m0) << std::endl;
+      // }
+      if (scale_forcing){
+        par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+        KOKKOS_LAMBDA(int m, int k, int j, int i) {
+          force_(m,0,k,j,i) *= s;
+          force_(m,1,k,j,i) *= s;
+          force_(m,2,k,j,i) *= s;
+        });
+      }
+    } // end if condition on stage=1
     par_for("push",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real a1 = force_(m,0,k,j,i);
