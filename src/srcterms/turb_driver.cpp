@@ -284,12 +284,12 @@ void TurbulenceDriver::Initialize() {
 void TurbulenceDriver::IncludeInitializeModesTask(std::shared_ptr<TaskList> tl,
                                                   TaskID start) {
   auto id_init = tl->AddTask(&TurbulenceDriver::InitializeModes, this, start);
-  // auto id_add = tl->AddTask(&TurbulenceDriver::AddForcing, this, id_init);
+  auto id_add  = tl->AddTask(&TurbulenceDriver::UpdateForcing, this, id_init);
   return;
 }
 
 //----------------------------------------------------------------------------------------
-//! \fn  void IncludeAddForcingTask
+//! \fn  void IncludeForcingTasks
 //  \brief includes task in the stage_run task list for adding random forcing to fluid
 //  as an explicit source terms in each stage of integrator
 //  Called by MeshBlockPack::AddPhysics() function
@@ -336,7 +336,6 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
   auto akb_ = akb;
 
   Real dkx, dky, dkz, kx, ky, kz;
-  Real iky, ikz;
   Real lx = pm->mesh_size.x1max - pm->mesh_size.x1min;
   Real ly = pm->mesh_size.x2max - pm->mesh_size.x2min;
   Real lz = pm->mesh_size.x3max - pm->mesh_size.x3min;
@@ -518,6 +517,184 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
 }
 
 //----------------------------------------------------------------------------------------
+//! \fn Update forcing
+
+TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
+  Mesh *pm = pmy_pack->pmesh;
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  int is = indcs.is, ie = indcs.ie;
+  int js = indcs.js, je = indcs.je;
+  int ks = indcs.ks, ke = indcs.ke;
+  int &nmb = pmy_pack->nmb_thispack;
+  int &nx1 = indcs.nx1;
+  int &nx2 = indcs.nx2;
+  int &nx3 = indcs.nx3;
+
+  Real dt = pm->dt;
+  Real current_time=pm->time;
+
+  bool scale_forcing = true;
+
+  DvceArray5D<Real> u0, u0_;
+  DvceArray5D<Real> w0, w0_;
+  if (pmy_pack->phydro != nullptr) u0 = (pmy_pack->phydro->u0);
+  if (pmy_pack->phydro != nullptr) w0 = (pmy_pack->phydro->w0);
+  if (pmy_pack->pmhd != nullptr) u0 = (pmy_pack->pmhd->u0);
+  if (pmy_pack->pmhd != nullptr) w0 = (pmy_pack->pmhd->w0);
+  bool flag_twofl = false;
+  if (pmy_pack->pionn != nullptr) {
+    u0 = (pmy_pack->phydro->u0);
+    u0_ = (pmy_pack->pmhd->u0);
+    w0 = (pmy_pack->phydro->w0);
+    w0_ = (pmy_pack->pmhd->w0);
+    flag_twofl = true;
+  }
+
+  auto force_ = force;
+  auto force_tmp1_ = force_tmp1;
+
+  const int nmkji = nmb*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+  auto &size = pmy_pack->pmb->mb_size;
+
+  // Copy values of force_tmp1 into force array
+  // perform operations such as normalisation,
+  // momentum subtraction directly on the force array
+
+  // if (global_variable::my_rank == 0) std::cout << " norm_factor = " << norm_factor << std::endl;
+
+  if ((pm->ncycle >=1) && ((current_time < tdriv_duration) || turb_flag != 1))
+  {
+    // Update the forcing and add momentum and energy only if the driving is continuous or t < tdriv_duration
+    par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
+      force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
+      force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
+    });
+
+    Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
+    Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1,
+                                  Real &sum_t2, Real &sum_t3) {
+      // compute n,k,j,i indices of thread
+      int m = (idx)/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is;
+      k += ks;
+      j += js;
+      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+      Real den = u0(m,IDN,k,j,i);
+      if (flag_twofl) {
+        den += u0_(m,IDN,k,j,i);
+      }
+      sum_t0 += den*vol;
+      sum_t1 += den*force_(m,0,k,j,i)*vol;
+      sum_t2 += den*force_(m,1,k,j,i)*vol;
+      sum_t3 += den*force_(m,2,k,j,i)*vol;
+    }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
+      Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
+
+
+  #if MPI_PARALLEL_ENABLED
+    Real m[4], gm[4];
+    m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
+    MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
+  #endif
+
+    par_for("force_remove_net_mom", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      force_(m,0,k,j,i) -= t1/t0;
+      force_(m,1,k,j,i) -= t2/t0;
+      force_(m,2,k,j,i) -= t3/t0;
+    });
+
+    t0 = 0.0;
+    t1 = 0.0;
+    Real totvol=0.0;
+    Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
+    KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
+      // compute n,k,j,i indices of thread
+      int m = (idx)/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is;
+      k += ks;
+      j += js;
+      Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
+
+      Real den  = u0(m,IDN,k,j,i);
+      Real mom1 = u0(m,IM1,k,j,i);
+      Real mom2 = u0(m,IM2,k,j,i);
+      Real mom3 = u0(m,IM3,k,j,i);
+      if (flag_twofl) {
+        den  += u0_(m,IDN,k,j,i);
+        mom1 += u0_(m,IM1,k,j,i);
+        mom2 += u0_(m,IM2,k,j,i);
+        mom3 += u0_(m,IM3,k,j,i);
+      }
+      Real a1 = force_(m,0,k,j,i);
+      Real a2 = force_(m,1,k,j,i);
+      Real a3 = force_(m,2,k,j,i);
+
+      sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*dt*vol;
+      sum_t1 += (mom1*a1+mom2*a2+mom3*a3)*vol;
+      totvol_ += vol;
+    }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
+
+  #if MPI_PARALLEL_ENABLED
+    m[0] = t0; m[1] = t1; m[2] = totvol;
+    MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
+  #endif
+
+    t0 = std::max(t0, 1.0e-20);
+
+    Real m0 = t0;
+    Real m1 = t1;
+
+    Real s;
+    if (m1 >= 0) {
+      s = -m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
+    } else {
+      s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
+    }
+    // s = dedt*totvol/m1;
+    // if (m0 == 0.0) s = 1.0;
+    // if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
+
+    // if (global_variable::my_rank == 0){
+    //   std::cout << m0 << ", scaling_factor = " << s << std::endl <<
+    //   " dt = " << dt << " totvol = " << totvol  << std::endl;
+    //   std::cout << " beta dt = " << beta << std::endl;
+    //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
+    //   std::cout << " initial scaling factor = " << sqrt(dedt/m0) << std::endl;
+    // }
+    if (scale_forcing){
+      par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        force_(m,0,k,j,i) *= s;
+        force_(m,1,k,j,i) *= s;
+        force_(m,2,k,j,i) *= s;
+      });
+    }
+  }
+  else { // set force to zero
+    par_for("force_zero",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+    KOKKOS_LAMBDA(int m, int k, int j, int i) {
+      force_(m,0,k,j,i) = 0.0;
+      force_(m,1,k,j,i) = 0.0;
+      force_(m,2,k,j,i) = 0.0;
+    });
+  }
+
+  return TaskStatus::complete;
+}
+
+//----------------------------------------------------------------------------------------
 //! \fn apply forcing
 
 TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
@@ -530,24 +707,10 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   int &nx1 = indcs.nx1;
   int &nx2 = indcs.nx2;
   int &nx3 = indcs.nx3;
-  auto &gindcs = pm->mesh_indcs;
-  int &gnx1 = gindcs.nx1;
-  int &gnx2 = gindcs.nx2;
-  int &gnx3 = gindcs.nx3;
 
   Real dt = pm->dt;
-  Real beta_dt = pdrive->beta[stage-1];
   Real bdt = (pdrive->beta[stage-1])*dt;
   Real current_time=pm->time;
-
-  bool scale_forcing = true;
-  // Removed the following option:
-  // Turn on force scaling only after one dt_turb_update has passed.
-  // Otherwise if v=0 at t=0 then this would lead to unphysically large
-  // scaling factors.
-  // bool scale_forcing = false;
-  // if (current_time > dt_turb_update) scale_forcing = true;
-
 
   EquationOfState *peos;
 
@@ -573,139 +736,13 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   bool flag_relativistic = pmy_pack->pcoord->is_special_relativistic;
 
   auto force_ = force;
-  auto force_tmp1_ = force_tmp1;
-
   const int nmkji = nmb*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
-  auto &size = pmy_pack->pmb->mb_size;
   auto &eos = peos->eos_data;
-
-  // Copy values of force_tmp1 into force array
-  // perform operations such as normalisation,
-  // momentum subtraction directly on the force array
-
-  // if (global_variable::my_rank == 0) std::cout << " norm_factor = " << norm_factor << std::endl;
 
   if ((current_time < tdriv_duration) || turb_flag != 1)
   {
-    // Update the forcing and add momentum and energy only if the driving is continuous or t < tdriv_duration
-    if(stage==1){ // Need to do this in only the first stage of the RK update
-      par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        force_(m,0,k,j,i) = force_tmp1_(m,0,k,j,i);
-        force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
-        force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
-      });
-
-      Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
-      Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-      KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1,
-                                    Real &sum_t2, Real &sum_t3) {
-        // compute n,k,j,i indices of thread
-        int m = (idx)/nkji;
-        int k = (idx - m*nkji)/nji;
-        int j = (idx - m*nkji - k*nji)/nx1;
-        int i = (idx - m*nkji - k*nji - j*nx1) + is;
-        k += ks;
-        j += js;
-        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-        Real den = u0(m,IDN,k,j,i);
-        if (flag_twofl) {
-          den += u0_(m,IDN,k,j,i);
-        }
-        sum_t0 += den*vol;
-        sum_t1 += den*force_(m,0,k,j,i)*vol;
-        sum_t2 += den*force_(m,1,k,j,i)*vol;
-        sum_t3 += den*force_(m,2,k,j,i)*vol;
-      }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1),
-        Kokkos::Sum<Real>(t2), Kokkos::Sum<Real>(t3));
-
-
-    #if MPI_PARALLEL_ENABLED
-      Real m[4], gm[4];
-      m[0] = t0; m[1] = t1; m[2] = t2; m[3] = t3;
-      MPI_Allreduce(m, gm, 4, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-      t0 = gm[0]; t1 = gm[1]; t2 = gm[2]; t3 = gm[3];
-    #endif
-
-      par_for("force_remove_net_mom", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-      KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        force_(m,0,k,j,i) -= t1/t0;
-        force_(m,1,k,j,i) -= t2/t0;
-        force_(m,2,k,j,i) -= t3/t0;
-      });
-
-      t0 = 0.0;
-      t1 = 0.0;
-      Real totvol=0.0;
-      Kokkos::parallel_reduce("net_mom_2", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
-      KOKKOS_LAMBDA(const int &idx, Real &sum_t0, Real &sum_t1, Real &totvol_) {
-        // compute n,k,j,i indices of thread
-        int m = (idx)/nkji;
-        int k = (idx - m*nkji)/nji;
-        int j = (idx - m*nkji - k*nji)/nx1;
-        int i = (idx - m*nkji - k*nji - j*nx1) + is;
-        k += ks;
-        j += js;
-        Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-
-        Real den  = u0(m,IDN,k,j,i);
-        Real mom1 = u0(m,IM1,k,j,i);
-        Real mom2 = u0(m,IM2,k,j,i);
-        Real mom3 = u0(m,IM3,k,j,i);
-        if (flag_twofl) {
-          den  += u0_(m,IDN,k,j,i);
-          mom1 += u0_(m,IM1,k,j,i);
-          mom2 += u0_(m,IM2,k,j,i);
-          mom3 += u0_(m,IM3,k,j,i);
-        }
-        Real a1 = force_(m,0,k,j,i);
-        Real a2 = force_(m,1,k,j,i);
-        Real a3 = force_(m,2,k,j,i);
-
-        sum_t0 += den*0.5*(a1*a1+a2*a2+a3*a3)*bdt*vol;
-        sum_t1 += (mom1*a1+mom2*a2+mom3*a3)*vol;
-        totvol_ += vol;
-      }, Kokkos::Sum<Real>(t0), Kokkos::Sum<Real>(t1), Kokkos::Sum<Real>(totvol));
-
-    #if MPI_PARALLEL_ENABLED
-      m[0] = t0; m[1] = t1; m[2] = totvol;
-      MPI_Allreduce(m, gm, 3, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
-      t0 = gm[0]; t1 = gm[1]; totvol = gm[2];
-    #endif
-
-      t0 = std::max(t0, 1.0e-20);
-
-      Real m0 = t0;
-      Real m1 = t1;
-
-      Real s;
-      if (m1 >= 0) {
-        s = -m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
-      } else {
-        s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
-      }
-      // s = dedt*totvol/m1;
-      // if (m0 == 0.0) s = 1.0;
-      // if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
-
-      // if (global_variable::my_rank == 0){
-      //   std::cout << m0 << ", scaling_factor = " << s << std::endl <<
-      //   " dt = " << dt << " bdt = " << bdt << " totvol = " << totvol  << std::endl;
-      //   std::cout << " beta dt = " << beta << std::endl;
-      //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
-      //   std::cout << " initial scaling factor = " << sqrt(dedt/m0) << std::endl;
-      // }
-      if (scale_forcing){
-        par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-        KOKKOS_LAMBDA(int m, int k, int j, int i) {
-          force_(m,0,k,j,i) *= s;
-          force_(m,1,k,j,i) *= s;
-          force_(m,2,k,j,i) *= s;
-        });
-      }
-    } // end if condition on stage=1
     par_for("push",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real a1 = force_(m,0,k,j,i);
@@ -729,7 +766,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
       u0(m,IM2,k,j,i) += den*a2*bdt;
       u0(m,IM3,k,j,i) += den*a3*bdt;
       if (eos.is_ideal) {
-        u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+        u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*dt)*den*bdt;
         // u0(m,IEN,k,j,i) += Fv*den*bdt;
       }
 
@@ -738,7 +775,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
         u0_(m,IM1,k,j,i) += den*a1*bdt;
         u0_(m,IM2,k,j,i) += den*a2*bdt;
         u0_(m,IM3,k,j,i) += den*a3*bdt;
-        u0_(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
+        u0_(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*dt)*den*bdt;
         // u0_(m,IEN,k,j,i) += Fv*den*bdt;
       }
     });
@@ -982,14 +1019,5 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
     }
 
   }
-  else { // set force to zero
-    par_for("force_zero",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
-    KOKKOS_LAMBDA(int m, int k, int j, int i) {
-      force_(m,0,k,j,i) = 0.0;
-      force_(m,1,k,j,i) = 0.0;
-      force_(m,2,k,j,i) = 0.0;
-    });
-  }
-
   return TaskStatus::complete;
 }
