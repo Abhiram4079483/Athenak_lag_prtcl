@@ -74,6 +74,14 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   dt_turb_thresh=pin->GetOrAddReal("turb_driving","dt_turb_thresh",1e-6); //We'll match the code time-step within this value of dt_turb_update steps
   sol_fraction=pin->GetOrAddReal("turb_driving","sol_fraction",1.0); // To store fraction of energy in solenoidal modes
 
+  // spatially varying driving
+  x_turb_scale_height = pin->GetOrAddReal("turb_driving", "x_turb_scale_height", -1.0);
+  y_turb_scale_height = pin->GetOrAddReal("turb_driving", "y_turb_scale_height", -1.0);
+  z_turb_scale_height = pin->GetOrAddReal("turb_driving", "z_turb_scale_height", -1.0);
+  x_turb_center = pin->GetOrAddReal("turb_driving", "x_turb_center", 0.0);
+  y_turb_center = pin->GetOrAddReal("turb_driving", "y_turb_center", 0.0);
+  z_turb_center = pin->GetOrAddReal("turb_driving", "z_turb_center", 0.0);
+
   // decaying/constant energy injection - 1 for decaying, 2 continuously driven
   turb_flag = pin->GetOrAddInteger("turb_driving", "turb_flag", 2);
   if(turb_flag ==1) {
@@ -82,6 +90,7 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   else {
     tdriv_duration = static_cast<Real>(std::numeric_limits<float>::max()); // For constantly stirred turbulence, set this to float max
   }
+  tdriv_start = pin->GetOrAddReal("turb_driving", "tdriv_start", 0.); // If not specified, start driving at t=0
   if (global_variable::my_rank == 0){
     std::cout << "Initialising turbulence driving module" << std::endl <<
     " dedt = " << dedt << " tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
@@ -363,7 +372,6 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
       auto force_tmp2_ = force_tmp2;
       int &nmb = pmy_pack->nmb_thispack;
 
-
       // Zero out new force array
       par_for("force_init", DevExeSpace(),0,nmb-1,0,2,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
@@ -558,6 +566,13 @@ TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
   const int nji  = nx2*nx1;
   auto &size = pmy_pack->pmb->mb_size;
 
+  auto x_turb_scale_height_ = x_turb_scale_height;
+  auto y_turb_scale_height_ = y_turb_scale_height;
+  auto z_turb_scale_height_ = z_turb_scale_height;
+  auto x_turb_center_ = x_turb_center;
+  auto y_turb_center_ = y_turb_center;
+  auto z_turb_center_ = z_turb_center;
+
   // Copy values of force_tmp1 into force array
   // perform operations such as normalisation,
   // momentum subtraction directly on the force array
@@ -573,6 +588,44 @@ TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
       force_(m,1,k,j,i) = force_tmp1_(m,1,k,j,i);
       force_(m,2,k,j,i) = force_tmp1_(m,2,k,j,i);
     });
+
+    // Weight the forcing by a Gaussian in each direction, if requested
+    // First for the x direction
+    if (x_turb_scale_height_ > 0) {
+      par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        Real &x1min = size.d_view(m).x1min;
+        Real &x1max = size.d_view(m).x1max;
+        Real x1v = CellCenterX(i-is, nx1, x1min, x1max);
+        force_(m,0,k,j,i) *= std::exp(-SQR(x1v-x_turb_center_)/(2*SQR(x_turb_scale_height_)));
+        force_(m,1,k,j,i) *= std::exp(-SQR(x1v-x_turb_center_)/(2*SQR(x_turb_scale_height_)));
+        force_(m,2,k,j,i) *= std::exp(-SQR(x1v-x_turb_center_)/(2*SQR(x_turb_scale_height_)));
+      });
+    }
+    // Now for the y direction
+    if (y_turb_scale_height_ > 0) {
+      par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        Real &x2min = size.d_view(m).x2min;
+        Real &x2max = size.d_view(m).x2max;
+        Real x2v = CellCenterX(j-js, nx2, x2min, x2max);
+        force_(m,0,k,j,i) *= std::exp(-SQR(x2v-y_turb_center_)/(2*SQR(y_turb_scale_height_)));
+        force_(m,1,k,j,i) *= std::exp(-SQR(x2v-y_turb_center_)/(2*SQR(y_turb_scale_height_)));
+        force_(m,2,k,j,i) *= std::exp(-SQR(x2v-y_turb_center_)/(2*SQR(y_turb_scale_height_)));
+      });
+    }
+    // Now for the z direction
+    if (z_turb_scale_height_ > 0) {
+      par_for("force_OU_process",DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
+      KOKKOS_LAMBDA(int m, int k, int j, int i) {
+        Real &x3min = size.d_view(m).x3min;
+        Real &x3max = size.d_view(m).x3max;
+        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+        force_(m,0,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        force_(m,1,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+        force_(m,2,k,j,i) *= std::exp(-SQR(x3v-z_turb_center_)/(2*SQR(z_turb_scale_height_)));
+      });
+    }
 
     Real t0 = 0.0, t1 = 0.0, t2 = 0.0, t3 = 0.0;
     Kokkos::parallel_reduce("net_mom_1", Kokkos::RangePolicy<>(DevExeSpace(),0,nmkji),
@@ -739,6 +792,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   const int nmkji = nmb*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
+
   auto &eos = peos->eos_data;
 
   if ((current_time < tdriv_duration) || turb_flag != 1)
