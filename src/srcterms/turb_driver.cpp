@@ -292,6 +292,7 @@ void TurbulenceDriver::Initialize() {
 
 void TurbulenceDriver::IncludeInitializeModesTask(std::shared_ptr<TaskList> tl,
                                                   TaskID start) {
+  //  We initialize the modes and update the forcing before the time integration loop
   auto id_init = tl->AddTask(&TurbulenceDriver::InitializeModes, this, start);
   auto id_add  = tl->AddTask(&TurbulenceDriver::UpdateForcing, this, id_init);
   return;
@@ -305,6 +306,8 @@ void TurbulenceDriver::IncludeInitializeModesTask(std::shared_ptr<TaskList> tl,
 
 void TurbulenceDriver::IncludeAddForcingTask(std::shared_ptr<TaskList> tl, TaskID start) {
   // These must be inserted after update task, but before the source terms
+  // We apply the forcing in each step of the time integration, 
+  // note that we do not update the forcing in each RK stage
   if (pmy_pack->pionn == nullptr) {
     if (pmy_pack->phydro != nullptr) {
       auto id = tl->InsertTask(&TurbulenceDriver::AddForcing, this,
@@ -324,7 +327,7 @@ void TurbulenceDriver::IncludeAddForcingTask(std::shared_ptr<TaskList> tl, TaskI
 
 //----------------------------------------------------------------------------------------
 //! \fn InitializeModes()
-// \brief Initializes driving, and so is only executed once at start of calc.
+// \brief Initializes the turbulence driving modes, and so is only executed once at start of calculation.
 // Cannot be included in constructor since (it seems) Kokkos::par_for not allowed in cons.
 
 TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
@@ -526,6 +529,26 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
 
 //----------------------------------------------------------------------------------------
 //! \fn Update forcing
+//
+// @brief Updates the forcing applied in the turbulence driver.
+//
+// This function updates the forcing applied in the turbulence driver,
+// It initializes various parameters and arrays, scales the forcing, and
+// handles momentum and energy updates. Additionally, it supports two-fluid 
+// and magnetohydrodynamic (MHD) scenarios. 
+// It is called before the time integrator. The acceleration field is fixed 
+// for the sub-steps of the RK integrator.
+//
+// @param pdrive Pointer to the driver object.
+// @param stage The current stage of the driver.
+// @return TaskStatus indicating the completion status of the task.
+//
+// The function performs the following main steps:
+// 1. Copies values from temporary force array to the main force array.
+// 2. Applies Gaussian weighting to the forcing in x, y, and z directions if requested.
+// 3. Computes net momentum and applies corrections to ensure momentum conservation.
+// 4. Scales the forcing to input dedt.
+//
 
 TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
   Mesh *pm = pmy_pack->pmesh;
@@ -750,6 +773,23 @@ TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
 //----------------------------------------------------------------------------------------
 //! \fn apply forcing
 
+//
+// @brief Adds forcing in the turbulence driver.
+//
+// This function applies forcing in the turbulence driver based on the provided
+// driver and stage. It updates the conserved variables with the applied forces
+// and handles both relativistic and non-relativistic cases. Additionally, it
+// supports two-fluid and magnetohydrodynamic (MHD) scenarios.
+//
+// @param pdrive Pointer to the driver object.
+// @param stage The current stage of the driver.
+// @return TaskStatus indicating the completion status of the task.
+//
+// The function performs the following main steps:
+// 1. Applies forcing to the conserved variables using a parallel loop.
+// 2. Handles relativistic transformations if required.
+//
+
 TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
   Mesh *pm = pmy_pack->pmesh;
   auto &indcs = pmy_pack->pmesh->mb_indcs;
@@ -820,7 +860,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
       u0(m,IM2,k,j,i) += den*a2*bdt;
       u0(m,IM3,k,j,i) += den*a3*bdt;
       if (eos.is_ideal) {
-        u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*dt)*den*bdt;
+        u0(m,IEN,k,j,i) += (Fv+0.5*(a1*a1+a2*a2+a3*a3)*bdt)*den*bdt;
         // u0(m,IEN,k,j,i) += Fv*den*bdt;
       }
 
@@ -1070,7 +1110,7 @@ TaskStatus TurbulenceDriver::AddForcing(Driver *pdrive, int stage) {
         });
       }
 
-    }
+    } // end relativistic case
 
   }
   return TaskStatus::complete;
