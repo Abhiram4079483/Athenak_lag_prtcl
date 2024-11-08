@@ -12,15 +12,15 @@ function docstrings.
 In order to translate a binary file into athdf and corresponding xdmf
 files, you could do the following:
 
-import bin_convert
-import os
+  import bin_convert
+  import os
 
-binary_fname = "path/to/file.bin"
-athdf_fname = binary_fname.replace(".bin", ".athdf")
-xdmf_fname = athdf_fname + ".xdmf"
-filedata = bin_convert.read_binary(binary_fname)
-bin_convert.write_athdf(athdf_fname, filedata)
-bin_convert.write_xdmf_for(xdmf_fname, os.path.basename(athdf_fname), filedata)
+  binary_fname = "path/to/file.bin"
+  athdf_fname = binary_fname.replace(".bin", ".athdf")
+  xdmf_fname = athdf_fname + ".xdmf"
+  filedata = bin_convert.read_binary(binary_fname)
+  bin_convert.write_athdf(athdf_fname, filedata)
+  bin_convert.write_xdmf_for(xdmf_fname, os.path.basename(athdf_fname), filedata)
 
 Notice that write_xdmf_for(...) function expects the relative path to
 the athdf file from the xdmf, so please be aware of this requirement.
