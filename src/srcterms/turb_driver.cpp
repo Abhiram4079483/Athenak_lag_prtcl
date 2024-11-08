@@ -53,7 +53,7 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   nlow = pin->GetOrAddInteger("turb_driving", "nlow", 1);
   nhigh = pin->GetOrAddInteger("turb_driving", "nhigh", 3);
   // Peak of power when spectral form is parabolic, in units of 2*(PI/L)
-  kpeak = pin->GetOrAddReal("turb_driving", "kpeak", 4.0*M_PI);
+  kpeak = pin->GetOrAddReal("turb_driving", "kpeak", M_PI*(nlow+nhigh));
   // spect form - 1 for parabola, 2 for power-law
   spect_form = pin->GetOrAddInteger("turb_driving", "spect_form", 1);
   // driving type - 0 for 3D isotropic, 1 for xy plane
@@ -66,12 +66,13 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   exp_prp = pin->GetOrAddReal("turb_driving", "exp_prp", 5.0/3.0);
   exp_prl = pin->GetOrAddReal("turb_driving", "exp_prl", 0.0);
   // energy injection rate
-  dedt = pin->GetOrAddReal("turb_driving", "dedt", 0.0);
-  // correlation time
-  tcorr = pin->GetOrAddReal("turb_driving", "tcorr", 0.0);
-  // update time for the turbulence driver
-  dt_turb_update=pin->GetOrAddReal("turb_driving","dt_turb_update",0.01);
-  dt_turb_thresh=pin->GetOrAddReal("turb_driving","dt_turb_thresh",1e-6); //We'll match the code time-step within this value of dt_turb_update steps
+  dedt = pin->GetOrAddReal("turb_driving", "dedt", 1.0);
+  // correlation time - time over which the OU process decorrelates
+  tcorr = pin->GetOrAddReal("turb_driving", "tcorr", 1.0);
+  // update time for the turbulence driver - we update the force field every dt_turb_update
+  dt_turb_update=pin->GetOrAddReal("turb_driving","dt_turb_update",tcorr/100.0);
+  // We make sure that the code time is within dt_turb_thresh of an integer multiple of dt_turb_update
+  dt_turb_thresh=pin->GetOrAddReal("turb_driving","dt_turb_thresh",dt_turb_update/100.); //We'll match the code time-step within this value of dt_turb_update steps
   sol_fraction=pin->GetOrAddReal("turb_driving","sol_fraction",1.0); // To store fraction of energy in solenoidal modes
 
   // spatially varying driving
@@ -92,7 +93,7 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   }
   tdriv_start = pin->GetOrAddReal("turb_driving", "tdriv_start", 0.); // If not specified, start driving at t=0
   if (global_variable::my_rank == 0){
-    std::cout << "Initialising turbulence driving module" << std::endl <<
+    std::cout << "Initializing turbulence driving module" << std::endl <<
     " dedt = " << dedt << " tcorr = " << tcorr << " dt_turb_update = " << dt_turb_update << std::endl;
   }
   n_turb_updates_yet = 0;
@@ -381,7 +382,6 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
         force_tmp2_(m,n,k,j,i) = 0.0;
       });
 
-      // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;
 
       int no_dir=3;
       int nmode = 0;
@@ -478,14 +478,12 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
           }
         }
       }
-      // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on host" << std::endl;
 
       aka_.template modify<HostMemSpace>();
       aka_.template sync<DevExeSpace>();
       akb_.template modify<HostMemSpace>();
       akb_.template sync<DevExeSpace>();
 
-      // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on device" << std::endl;
       auto xcos_ = xcos;
       auto xsin_ = xsin;
       auto ycos_ = ycos;
@@ -505,8 +503,6 @@ TaskStatus TurbulenceDriver::InitializeModes(Driver *pdrive, int stage) {
           }
         });
       }
-      // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ computed." << std::endl;
-      // Let's skip the momentum subtraction during restarts -- or alternatively move this to add force
       Real fcorr, gcorr;
       if ((tcorr <= 1e-6) || (i_turb_update==0)) {  // use whitenoise
         fcorr = 0.0;
@@ -599,8 +595,6 @@ TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
   // Copy values of force_tmp1 into force array
   // perform operations such as normalisation,
   // momentum subtraction directly on the force array
-
-  // if (global_variable::my_rank == 0) std::cout << " norm_factor = " << norm_factor << std::endl;
 
   if ((pm->ncycle >=1) && ((current_time < tdriv_duration) || turb_flag != 1))
   {
@@ -738,17 +732,6 @@ TaskStatus TurbulenceDriver::UpdateForcing(Driver *pdrive, int stage) {
     } else {
       s = m1/2./m0 + sqrt(m1*m1/4./m0/m0 + dedt/m0);
     }
-    // s = dedt*totvol/m1;
-    // if (m0 == 0.0) s = 1.0;
-    // if (abs(m0) <= 1e-20) s = dedt*totvol/m1;
-
-    // if (global_variable::my_rank == 0){
-    //   std::cout << m0 << ", scaling_factor = " << s << std::endl <<
-    //   " dt = " << dt << " totvol = " << totvol  << std::endl;
-    //   std::cout << " beta dt = " << beta << std::endl;
-    //   std::cout << " alternate scaling factor = " << dedt*totvol/m1 << std::endl;
-    //   std::cout << " initial scaling factor = " << sqrt(dedt/m0) << std::endl;
-    // }
     if (scale_forcing){
       par_for("force_norm", DevExeSpace(),0,nmb-1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
