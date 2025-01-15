@@ -353,7 +353,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         bcc0_(m,IBZ,k,j,i) = 0.0;
       });
 
-      bool uni_mag, tanh_mag, sin_mag;
+      bool uni_mag=false, tanh_mag=false, sin_mag=false;
       std::string B_z_prof = pin->GetOrAddString("time", "B_z_prof", "uni");  // magnetic field profile
       if(B_z_prof == "uni") uni_mag = true;
       else if(B_z_prof == "tanh") tanh_mag = true;
