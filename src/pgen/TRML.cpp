@@ -353,27 +353,31 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         bcc0_(m,IBZ,k,j,i) = 0.0;
       });
 
-      bool uni_mag=false, tanh_mag=false, sin_mag=false;
-      std::string B_z_prof = pin->GetOrAddString("time", "B_z_prof", "uni");  // magnetic field profile
-      if(B_z_prof == "uni") uni_mag = true;
-      else if(B_z_prof == "tanh") tanh_mag = true;
+      bool tanh_mag=false, sin_mag=false;
+      std::string B_z_prof = pin->GetOrAddString("problem", "B_z_prof", "uni");  // magnetic field profile
+      if (global_variable::my_rank == 0) {
+        std::cout << "B_z_prof = " << B_z_prof << "\n";
+      }
+      if(B_z_prof == "tanh") tanh_mag = true;
       else if(B_z_prof == "sin") sin_mag = true;
       Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
       Real B_z_thickness = pin->GetOrAddReal("problem", "B_z_thickness", smoothing_thickness);
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        Real z_weight = 0.0;
-        if(uni_mag){
-          z_weight = 1.0;
-        }
-        else if(tanh_mag){
-          Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
+        Real &x3min = size.d_view(m).x3min;
+        Real &x3max = size.d_view(m).x3max;
+        int nx3 = indcs.nx3;
+        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+        Real z_weight = 1.0;
+        if(tanh_mag){
           z_weight = std::tanh((x3v-z_interface)/B_z_thickness);
         }
         else if(sin_mag){
-          Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
           z_weight = std::sin(M_PI*(x3v-z_interface)/B_z_thickness);
+        }
+        else{
+          z_weight = 1.0;
         }
         b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
         b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
