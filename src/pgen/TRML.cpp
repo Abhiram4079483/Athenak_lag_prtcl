@@ -242,13 +242,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   int nx3 = indcs.nx3;
 
   int &ng = indcs.ng;
-  int n1m1 = indcs.nx1 + 2*ng - 1;
-  int n2m1 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng - 1) : 0;
-  int n3m1 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng - 1) : 0;
-
-  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
-  const int nkji = nx3*nx2*nx1;
-  const int nji  = nx2*nx1;
+  int n1m1 = nx1 + 2*ng - 1;
+  int n2m1 = (nx2 > 1)? (nx2 + 2*ng - 1) : 0;
+  int n3m1 = (nx3 > 1)? (nx3 + 2*ng - 1) : 0;
 
   int64_t seed_perturb = pin->GetOrAddInteger("problem","seed_perturb",-1);
   Real sigma_perturb = pin->GetOrAddReal("problem","sigma_perturb",0.0);
@@ -270,6 +266,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     std::cout << std::setprecision(16) << "T_cutoff = " << ptrml->T_cutoff << "\n";
     std::cout << std::setprecision(16) << "T_peak_lo = " << ptrml->T_peak_lo << "\n";
     std::cout << std::setprecision(16) << "T_peak_hi = " << ptrml->T_peak_hi << "\n";
+    std::cout << std::setprecision(16) << "T_ft_lo = " << ptrml->T_ft_lo << "\n";
+    std::cout << std::setprecision(16) << "T_ft_hi = " << ptrml->T_ft_hi << "\n";
     std::cout << std::setprecision(16) << "T_cold_lo = " << ptrml->T_cold_lo << "\n";
     std::cout << std::setprecision(16) << "T_cold_hi = " << ptrml->T_cold_hi << "\n";
     std::cout << std::setprecision(16) << "T_hot_lo = " << ptrml->T_hot_lo << "\n";
@@ -422,7 +420,6 @@ void UserZBoundaryConditions(Mesh *pm) {
   int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
 
   auto &mb_bcs = pmbp->pmb->mb_bcs;
-  auto &size = pmbp->pmb->mb_size;
   bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
   bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
 
@@ -442,10 +439,6 @@ void UserZBoundaryConditions(Mesh *pm) {
   int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
   int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
   int nmb1 = pmbp->nmb_thispack - 1;
-  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
-  const int nmji = nmb*nx2*nx1;
-  const int nkji = nx3*nx2*nx1;
-  const int nji  = nx2*nx1;
 
   Real min_dens = std::numeric_limits<Real>::max();
   Real max_temp = std::numeric_limits<Real>::min();
@@ -1543,6 +1536,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
   int nuser = 18;
+  int nsum = 11;
+  int nmin_max = 7;
   if (nscalars>0) nuser = 20;
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
@@ -1706,14 +1701,17 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     // be the peak cooling region
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
       // get local temperature gradient
+      Real gradTx = 0.0;
+      Real gradTy = 0.0;
+      Real gradTz = 0.0;
       if (use_e) {
-        Real gradTx = gm1*(w0(m,ITM,k,j,i+1)/w0(m,IDN,k,j,i+1)-w0(m,ITM,k,j,i-1)/w0(m,IDN,k,j,i-1))/(2.0*size.d_view(m).dx1);
-        Real gradTy = gm1*(w0(m,ITM,k,j+1,i)/w0(m,IDN,k,j+1,i)-w0(m,ITM,k,j-1,i)/w0(m,IDN,k,j-1,i))/(2.0*size.d_view(m).dx2);
-        Real gradTz = gm1*(w0(m,ITM,k+1,j,i)/w0(m,IDN,k+1,j,i)-w0(m,ITM,k-1,j,i)/w0(m,IDN,k-1,j,i))/(2.0*size.d_view(m).dx3);
+        gradTx = gm1*(w0(m,IEN,k,j,i+1)/w0(m,IDN,k,j,i+1)-w0(m,IEN,k,j,i-1)/w0(m,IDN,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        gradTy = gm1*(w0(m,IEN,k,j+1,i)/w0(m,IDN,k,j+1,i)-w0(m,IEN,k,j-1,i)/w0(m,IDN,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        gradTz = gm1*(w0(m,IEN,k+1,j,i)/w0(m,IDN,k+1,j,i)-w0(m,IEN,k-1,j,i)/w0(m,IDN,k-1,j,i))/(2.0*size.d_view(m).dx3);
       } else {
-        Real gradTx = (w0(m,ITM,k,j,i+1)-w0(m,ITM,k,j,i-1))/(2.0*size.d_view(m).dx1);
-        Real gradTy = (w0(m,ITM,k,j+1,i)-w0(m,ITM,k,j-1,i))/(2.0*size.d_view(m).dx2);
-        Real gradTz = (w0(m,ITM,k+1,j,i)-w0(m,ITM,k-1,j,i))/(2.0*size.d_view(m).dx3);
+        gradTx = (w0(m,ITM,k,j,i+1)-w0(m,ITM,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        gradTy = (w0(m,ITM,k,j+1,i)-w0(m,ITM,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        gradTz = (w0(m,ITM,k+1,j,i)-w0(m,ITM,k-1,j,i))/(2.0*size.d_view(m).dx3);
       }
       Real gradT = sqrt(SQR(gradTx)+SQR(gradTy)+SQR(gradTz));
       // define temperature scale height
@@ -1736,12 +1734,12 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       Real vin_grady = (vin_jp1-vin_jm1)/(2.0*size.d_view(m).dx2);
       Real vin_gradz = (vin_kp1-vin_km1)/(2.0*size.d_view(m).dx3);
       Real vin = ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
-      hvars.the_array[17] = vin*vol; // rms y velocity near T_peak
+      hvars.the_array[10] = vin*vol; // rms y velocity near T_peak
     }
 
     if (nscalars > 0){
-      hvars.the_array[18] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[19] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[nsum+nmin_max+1] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[nsum+nmin_max+2] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
     // fill min/max and cooling parts of the_array with zeros
     for (int n=10; n<17; ++n) {
@@ -1792,7 +1790,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 #endif
 
   // store data into hdata array
-  for (int n=0; n<10; ++n) {
+  for (int n=0; n<nsum; ++n) {
     pdata->hdata[n] = sum_this_mb.the_array[n];
   }
   // The history variables added undergo an MPI_Reduce before writing the output.
@@ -1801,22 +1799,22 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   // we store their values in the master processer, since the current history function can only perform
   // a global sum
   if (global_variable::my_rank == 0){
-    pdata->hdata[10] = ptrml->tot_coolrate;
-    pdata->hdata[11] = min_z_peak;
-    pdata->hdata[12] = max_z_peak;
-    pdata->hdata[13] = min_z_shear;
-    pdata->hdata[14] = max_z_shear;
-    pdata->hdata[15] = min_z_vely;
-    pdata->hdata[16] = max_z_vely;
+    pdata->hdata[nsum  ] = ptrml->tot_coolrate;
+    pdata->hdata[nsum+1] = min_z_peak;
+    pdata->hdata[nsum+2] = max_z_peak;
+    pdata->hdata[nsum+3] = min_z_shear;
+    pdata->hdata[nsum+4] = max_z_shear;
+    pdata->hdata[nsum+5] = min_z_vely;
+    pdata->hdata[nsum+6] = max_z_vely;
   }
   else{
-    for(int n=10; n<17; ++n){
+    for(int n=nsum; n<nsum+nmin_max+1; ++n){
       pdata->hdata[n] = 0.0;
     }
   }
   if (nscalars > 0){
-    pdata->hdata[17] = sum_this_mb.the_array[17];
-    pdata->hdata[18] = sum_this_mb.the_array[18];
+    pdata->hdata[nsum+nmin_max+1] = sum_this_mb.the_array[nsum+nmin_max+1];
+    pdata->hdata[nsum+nmin_max+2] = sum_this_mb.the_array[nsum+nmin_max+2];
   }
   return;
 }
