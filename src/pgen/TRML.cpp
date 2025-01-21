@@ -3,7 +3,7 @@
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
-//! \file turb_ti.cpp
+//! \file TRML.cpp
 //! \brief Problem generator for TRML
 //! - written by Rajsekhar Mohapatra 2022-2023 (Athenak version of Drummond Fielding's TRML setup)
 
@@ -969,7 +969,7 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
 // ----------------------------------------------------------------------------------------
 // ! \fn void SourceTerms::AdjustTempTFloor()
-// ! \brief Set temperature to the average of temperature in neighbouting cells
+// ! \brief Set temperature to the average of temperature in neighbouring cells
 // ! whenever temperature drops below the floor value.
 // NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
 void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
@@ -1542,8 +1542,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nuser = 17;
-  if (nscalars>0) nuser = 19;
+  int nuser = 18;
+  if (nscalars>0) nuser = 20;
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -1569,9 +1569,10 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   pdata->label[14] = "zmax_peak ";
   pdata->label[15] = "zmin_vy ";
   pdata->label[16] = "zmax_vy ";
+  pdata->label[17] = "vdiff";
   if (nuser>0){
-    pdata->label[17] = "scalar_xmom ";
-    pdata->label[18] = "scalar_xener ";
+    pdata->label[18] = "scalar_xmom ";
+    pdata->label[19] = "scalar_xener ";
   }
 
   EOS_Data &eos = (is_mhd) ?
@@ -1700,15 +1701,53 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       hvars.the_array[8] = SQR(vely)*vol; // rms y velocity just above T_hot
       hvars.the_array[9] = vol; // volume near T_hot
     }
+    
+    // get smal scale diffusion velocity for gas selected to
+    // be the peak cooling region
+    if ((temp<T_peak_hi) && (temp>T_peak_lo)){
+      // get local temperature gradient
+      if (use_e) {
+        Real gradTx = gm1*(w0(m,ITM,k,j,i+1)/w0(m,IDN,k,j,i+1)-w0(m,ITM,k,j,i-1)/w0(m,IDN,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        Real gradTy = gm1*(w0(m,ITM,k,j+1,i)/w0(m,IDN,k,j+1,i)-w0(m,ITM,k,j-1,i)/w0(m,IDN,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        Real gradTz = gm1*(w0(m,ITM,k+1,j,i)/w0(m,IDN,k+1,j,i)-w0(m,ITM,k-1,j,i)/w0(m,IDN,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      } else {
+        Real gradTx = (w0(m,ITM,k,j,i+1)-w0(m,ITM,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        Real gradTy = (w0(m,ITM,k,j+1,i)-w0(m,ITM,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        Real gradTz = (w0(m,ITM,k+1,j,i)-w0(m,ITM,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      }
+      Real gradT = sqrt(SQR(gradTx)+SQR(gradTy)+SQR(gradTz));
+      // define temperature scale height
+      Real ell_T = w0(m,ITM,k,j,i)/gradT;
+      // get normal vector defined by temperature gradient
+      Real nx = gradTx/gradT;
+      Real ny = gradTy/gradT;
+      Real nz = gradTz/gradT;
+
+      // get velocity components in direction of temperature gradient
+      // defined in the local region
+      Real vin_km1 = w0(m,IVX,k-1,j,i)*nx + w0(m,IVY,k-1,j,i)*ny + w0(m,IVZ,k-1,j,i)*nz;
+      Real vin_kp1 = w0(m,IVX,k+1,j,i)*nx + w0(m,IVY,k+1,j,i)*ny + w0(m,IVZ,k+1,j,i)*nz;
+      Real vin_jm1 = w0(m,IVX,k,j-1,i)*nx + w0(m,IVY,k,j-1,i)*ny + w0(m,IVZ,k,j-1,i)*nz;
+      Real vin_jp1 = w0(m,IVX,k,j+1,i)*nx + w0(m,IVY,k,j+1,i)*ny + w0(m,IVZ,k,j+1,i)*nz;
+      Real vin_im1 = w0(m,IVX,k,j,i-1)*nx + w0(m,IVY,k,j,i-1)*ny + w0(m,IVZ,k,j,i-1)*nz;
+      Real vin_ip1 = w0(m,IVX,k,j,i+1)*nx + w0(m,IVY,k,j,i+1)*ny + w0(m,IVZ,k,j,i+1)*nz;
+
+      Real vin_gradx = (vin_ip1-vin_im1)/(2.0*size.d_view(m).dx1);
+      Real vin_grady = (vin_jp1-vin_jm1)/(2.0*size.d_view(m).dx2);
+      Real vin_gradz = (vin_kp1-vin_km1)/(2.0*size.d_view(m).dx3);
+      Real vin = ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
+      hvars.the_array[17] = vin*vol; // rms y velocity near T_peak
+    }
 
     if (nscalars > 0){
-      hvars.the_array[17] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[18] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[18] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[19] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
-    // fill rest of the_array with zeros
+    // fill min/max and cooling parts of the_array with zeros
     for (int n=10; n<17; ++n) {
       hvars.the_array[n] = 0.0;
     }
+    // fill redundant variables with 0
     for (int n=nuser; n<NREDUCTION_VARIABLES; ++n) {
       hvars.the_array[n] = 0.0;
     }
