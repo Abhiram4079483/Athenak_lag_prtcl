@@ -1535,10 +1535,10 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nuser = 18;
   int nsum = 11;
-  int nmin_max = 7;
-  if (nscalars>0) nuser = 20;
+  if (nscalars>0) nsum = nsum+2;
+  int nother_hist = 7;
+  int nuser = nsum+nother_hist;
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -1557,18 +1557,18 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   pdata->label[7] = "Vol_cold ";
   pdata->label[8] = "Vysq_hot ";
   pdata->label[9] = "Vol_hot ";
-  pdata->label[10] = "tot_cool_rate ";
-  pdata->label[11] = "zmin_shear ";
-  pdata->label[12] = "zmax_shear ";
-  pdata->label[13] = "zmin_peak ";
-  pdata->label[14] = "zmax_peak ";
-  pdata->label[15] = "zmin_vy ";
-  pdata->label[16] = "zmax_vy ";
-  pdata->label[17] = "vdiff";
-  if (nuser>0){
-    pdata->label[18] = "scalar_xmom ";
-    pdata->label[19] = "scalar_xener ";
+  pdata->label[10] = "vdiff";
+  if (nscalars>0){
+    pdata->label[11] = "scalar_xmom ";
+    pdata->label[12] = "scalar_xener ";
   }
+  pdata->label[nsum] = "tot_cool_rate ";
+  pdata->label[nsum+1] = "zmin_shear ";
+  pdata->label[nsum+2] = "zmax_shear ";
+  pdata->label[nsum+3] = "zmin_peak ";
+  pdata->label[nsum+4] = "zmax_peak ";
+  pdata->label[nsum+5] = "zmin_vy ";
+  pdata->label[nsum+6] = "zmax_vy ";
 
   EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
@@ -1697,7 +1697,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       hvars.the_array[9] = vol; // volume near T_hot
     }
     
-    // get smal scale diffusion velocity for gas selected to
+    // get small scale diffusion velocity for gas selected to
     // be the peak cooling region
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
       // get local temperature gradient
@@ -1738,11 +1738,11 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     }
 
     if (nscalars > 0){
-      hvars.the_array[nsum+nmin_max+1] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[nsum+nmin_max+2] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[11] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[12] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
     // fill min/max and cooling parts of the_array with zeros
-    for (int n=10; n<17; ++n) {
+    for (int n=nsum; n<nsum+nother_hist; ++n) {
       hvars.the_array[n] = 0.0;
     }
     // fill redundant variables with 0
@@ -1808,13 +1808,9 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     pdata->hdata[nsum+6] = max_z_vely;
   }
   else{
-    for(int n=nsum; n<nsum+nmin_max+1; ++n){
+    for(int n=nsum; n<nsum+nother_hist; ++n){
       pdata->hdata[n] = 0.0;
     }
-  }
-  if (nscalars > 0){
-    pdata->hdata[nsum+nmin_max+1] = sum_this_mb.the_array[nsum+nmin_max+1];
-    pdata->hdata[nsum+nmin_max+2] = sum_this_mb.the_array[nsum+nmin_max+2];
   }
   return;
 }
