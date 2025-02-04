@@ -360,6 +360,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       else if(B_z_prof == "sin") sin_mag = true;
       Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
       Real B_z_thickness = pin->GetOrAddReal("problem", "B_z_thickness", smoothing_thickness);
+      bool B_use_z_boundlim = pin->GetOrAddBoolean("problem", "B_use_z_boundlim", false);
+      Real B_z_uppboundary = pin->GetOrAddReal("problem", "B_z_uppboundary", lz_max-4.*smoothing_thickness);
+      Real B_z_lowboundary = pin->GetOrAddReal("problem", "B_z_lowboundary", lz_min+4.*smoothing_thickness);
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
@@ -376,6 +379,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         }
         else{
           z_weight = 1.0;
+        }
+        if(B_use_z_boundlim){
+          // Smoothly turn off magnetic field at the boundaries, use an exponential function
+          if(x3v > B_z_uppboundary) z_weight *= std::exp(-2.*(x3v-B_z_uppboundary)/B_z_thickness);
+          if(x3v < B_z_lowboundary) z_weight *= std::exp(-2.*(B_z_lowboundary-x3v)/B_z_thickness);
         }
         b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
         b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
