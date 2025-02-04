@@ -1535,7 +1535,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nsum = 11;
+  int nsum = 12;
   if (nscalars>0) nsum = nsum+2;
   int nother_hist = 7;
   int nuser = nsum+nother_hist;
@@ -1547,28 +1547,30 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
               << " NHISTORY_VARIABLES" << std::endl;
     exit(EXIT_FAILURE);
   }
-  pdata->label[0] = "Mflx_top ";
-  pdata->label[1] = "Eflx_top ";
-  pdata->label[2] = "Mflx_bot ";
-  pdata->label[3] = "Vysq_peak ";
-  pdata->label[4] = "Vol_peak ";
-  pdata->label[5] = "Zavg_peak ";
-  pdata->label[6] = "Vysq_cold ";
-  pdata->label[7] = "Vol_cold ";
-  pdata->label[8] = "Vysq_hot ";
-  pdata->label[9] = "Vol_hot ";
-  pdata->label[10] = "vdiff";
+  int nhi=0;
+  pdata->label[nhi++] = "Mflx_top "; // 0
+  pdata->label[nhi++] = "Eflx_top ";
+  pdata->label[nhi++] = "Mflx_bot ";
+  pdata->label[nhi++] = "Vysq_peak ";
+  pdata->label[nhi++] = "Vol_peak ";
+  pdata->label[nhi++] = "Zavg_peak "; // 5
+  pdata->label[nhi++] = "Vysq_cold ";
+  pdata->label[nhi++] = "Vol_cold ";
+  pdata->label[nhi++] = "Vysq_hot ";
+  pdata->label[nhi++] = "Vol_hot ";
+  pdata->label[nhi++] = "vdiff"; // 10
+  pdata->label[nhi++] = "ell_T";
   if (nscalars>0){
-    pdata->label[11] = "scalar_xmom ";
-    pdata->label[12] = "scalar_xener ";
+    pdata->label[nhi++] = "scalar_xmom ";
+    pdata->label[nhi++] = "scalar_xener ";
   }
-  pdata->label[nsum] = "tot_cool_rate ";
-  pdata->label[nsum+1] = "zmin_shear ";
-  pdata->label[nsum+2] = "zmax_shear ";
-  pdata->label[nsum+3] = "zmin_peak ";
-  pdata->label[nsum+4] = "zmax_peak ";
-  pdata->label[nsum+5] = "zmin_vy ";
-  pdata->label[nsum+6] = "zmax_vy ";
+  pdata->label[nhi++] = "tot_cool_rate ";
+  pdata->label[nhi++] = "zmin_shear ";
+  pdata->label[nhi++] = "zmax_shear ";
+  pdata->label[nhi++] = "zmin_peak ";
+  pdata->label[nhi++] = "zmax_peak ";
+  pdata->label[nhi++] = "zmin_vy ";
+  pdata->label[nhi++] = "zmax_vy ";
 
   EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
@@ -1733,13 +1735,14 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       Real vin_gradx = (vin_ip1-vin_im1)/(2.0*size.d_view(m).dx1);
       Real vin_grady = (vin_jp1-vin_jm1)/(2.0*size.d_view(m).dx2);
       Real vin_gradz = (vin_kp1-vin_km1)/(2.0*size.d_view(m).dx3);
-      Real vin = ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
-      hvars.the_array[10] = vin*vol; // rms y velocity near T_peak
+      Real vin = -1*ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
+      hvars.the_array[10] = vin*vol; // the small scale diffusive velocity near the cooling surface
+      hvars.the_array[11] = ell_T*vol; // the temperature scale height near the cooling surface
     }
 
     if (nscalars > 0){
-      hvars.the_array[11] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[12] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[12] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[13] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
     // fill min/max and cooling parts of the_array with zeros
     for (int n=nsum; n<nsum+nother_hist; ++n) {
