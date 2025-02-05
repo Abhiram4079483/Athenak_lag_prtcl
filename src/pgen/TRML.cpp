@@ -50,8 +50,7 @@ struct pgen_trml {
   Real ztop, zbot;
   Real T_cold, T_hot, T_peak, T_cutoff, T_floor, epsilon_T;
   Real T_peak_lo, T_peak_hi;
-  Real T_cold_lo, T_cold_hi;
-  Real T_hot_lo, T_hot_hi;
+  Real T_hot_lo, T_cold_hi;
   Real beta_lo, beta_hi, alpha_heat, heat_coefficient;
   Real dt_cutoff, cfl_cool;
   Real smoothing_thickness, z_interface;
@@ -162,10 +161,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
   ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/20.);
   ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/20.);
-  ptrml->T_cold_lo         = pow(10., std::log10(T_cold) + std::log10(density_contrast)/20.);
   ptrml->T_cold_hi         = pow(10., std::log10(T_cold) + 2 * std::log10(density_contrast)/20.);
   ptrml->T_hot_lo          = pow(10., std::log10(T_hot) - 2 * std::log10(density_contrast)/20.);
-  ptrml->T_hot_hi          = pow(10., std::log10(T_hot) - std::log10(density_contrast)/20.);
 
   Real beta_lo            = pin->GetReal("problem", "beta_lo");
   ptrml->beta_lo           = beta_lo;
@@ -268,10 +265,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     std::cout << std::setprecision(16) << "T_peak_hi = " << ptrml->T_peak_hi << "\n";
     std::cout << std::setprecision(16) << "T_ft_lo = " << ptrml->T_ft_lo << "\n";
     std::cout << std::setprecision(16) << "T_ft_hi = " << ptrml->T_ft_hi << "\n";
-    std::cout << std::setprecision(16) << "T_cold_lo = " << ptrml->T_cold_lo << "\n";
     std::cout << std::setprecision(16) << "T_cold_hi = " << ptrml->T_cold_hi << "\n";
     std::cout << std::setprecision(16) << "T_hot_lo = " << ptrml->T_hot_lo << "\n";
-    std::cout << std::setprecision(16) << "T_hot_hi = " << ptrml->T_hot_hi << "\n";
     std::cout << std::setprecision(16) << "dfloor = " << ptrml->dfloor << "\n";
     std::cout << std::setprecision(16) << "pfloor = " << ptrml->pfloor << "\n";
   }
@@ -1331,10 +1326,8 @@ void Diagnostic(Mesh *pm) {
 
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
-  Real T_cold_lo = ptrml->T_cold_lo;
   Real T_cold_hi = ptrml->T_cold_hi;
   Real T_hot_lo  = ptrml->T_hot_lo;
-  Real T_hot_hi  = ptrml->T_hot_hi;
   Real velocity  = ptrml->velocity;
 
   // For calculating cooling rate
@@ -1543,7 +1536,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nsum = 12;
+  int nsum = 16;
   if (nscalars>0) nsum = nsum+2;
   int nother_hist = 7;
   int nuser = nsum+nother_hist;
@@ -1564,10 +1557,14 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   pdata->label[nhi++] = "Zavg_peak "; // 5
   pdata->label[nhi++] = "Vysq_cold ";
   pdata->label[nhi++] = "Vol_cold ";
-  pdata->label[nhi++] = "Vysq_hot ";
+  pdata->label[nhi++] = "Vysq_cold_int ";
+  pdata->label[nhi++] = "Vol_cold_int ";
+  pdata->label[nhi++] = "Vysq_hot "; // 10
   pdata->label[nhi++] = "Vol_hot ";
-  pdata->label[nhi++] = "vdiff"; // 10
-  pdata->label[nhi++] = "ell_T";
+  pdata->label[nhi++] = "Vysq_hot_int ";
+  pdata->label[nhi++] = "Vol_hot_int ";
+  pdata->label[nhi++] = "vdiff ";
+  pdata->label[nhi++] = "ell_T "; // 15
   if (nscalars>0){
     pdata->label[nhi++] = "scalar_xmom ";
     pdata->label[nhi++] = "scalar_xener ";
@@ -1608,10 +1605,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
-  Real T_cold_lo = ptrml->T_cold_lo;
   Real T_cold_hi = ptrml->T_cold_hi;
   Real T_hot_lo  = ptrml->T_hot_lo;
-  Real T_hot_hi  = ptrml->T_hot_hi;
   Real velocity  = ptrml->velocity;
 
   Real min_z_peak = 10.0;
@@ -1697,14 +1692,24 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       max_z_peak_ = fmax(x3v,max_z_peak_);
     }
 
-    if ((temp<T_cold_hi) && (temp>T_cold_lo)){
-      hvars.the_array[6] = SQR(vely)*vol; // rms y velocity just above T_cold
-      hvars.the_array[7] = vol; // volume near T_cold
+    if ((temp<T_cold_hi)){
+      hvars.the_array[6] = SQR(vely)*vol; // rms y velocity in T_cold gas
+      hvars.the_array[7] = vol; // volume of T_cold gas
     }
 
-    if ((temp<T_hot_hi) && (temp>T_hot_lo)){
-      hvars.the_array[8] = SQR(vely)*vol; // rms y velocity just above T_hot
-      hvars.the_array[9] = vol; // volume near T_hot
+    if ((temp>T_cold_hi) && (temp<T_peak_lo)) {
+      hvars.the_array[8] = SQR(vely)*vol; // rms y velocity just above T_cold
+      hvars.the_array[9] = vol; // volume just above T_cold
+    }
+
+    if ((temp>T_hot_lo)){
+      hvars.the_array[10] = SQR(vely)*vol; // rms y velocity in T_hot gas
+      hvars.the_array[11] = vol; // volume in T_hot gas
+    }
+
+    if ((temp<T_hot_lo) && (temp>T_peak_hi)){
+      hvars.the_array[12] = SQR(vely)*vol; // rms y velocity below T_hot
+      hvars.the_array[13] = vol; // volume below T_hot
     }
     
     // get small scale diffusion velocity for gas selected to
@@ -1744,13 +1749,13 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       Real vin_grady = (vin_jp1-vin_jm1)/(2.0*size.d_view(m).dx2);
       Real vin_gradz = (vin_kp1-vin_km1)/(2.0*size.d_view(m).dx3);
       Real vin = -1*ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
-      hvars.the_array[10] = vin*vol; // the small scale diffusive velocity near the cooling surface
-      hvars.the_array[11] = ell_T*vol; // the temperature scale height near the cooling surface
+      hvars.the_array[14] = vin*vol; // the small scale diffusive velocity near the cooling surface
+      hvars.the_array[15] = ell_T*vol; // the temperature scale height near the cooling surface
     }
 
     if (nscalars > 0){
-      hvars.the_array[12] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[13] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[16] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[17] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
     // fill min/max and cooling parts of the_array with zeros
     for (int n=nsum; n<nsum+nother_hist; ++n) {
