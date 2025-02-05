@@ -36,7 +36,7 @@ evolution  = dynamic  # dynamic/kinematic/static
 integrator = rk2      # time integration algorithm
 cfl_number = 0.3      # The Courant, Friedrichs, & Lewy (CFL) Number
 # nlim       = 100      # cycle limit
-tlim       = 111.911615     # time limit
+tlim       = 50     # time limit
 ndiag      = 10       # cycles between diagostic output
 
 <hydro>
@@ -62,10 +62,10 @@ pfloor = 1.0e-4
 <turb_driving>
 turb_flag  = 1     # 1 for decaying or 2 for driven turbulence
 dedt       = 0.1   # Energy injection rate (for driven) or Total energy (for decaying)
-nlow       = 11     # cut-off wavenumber at low-k
+nlow       = 11    # cut-off wavenumber at low-k
 nhigh      = 32    # cut-off wavenumber at high-k
 spect_form = 2     # 2 for power-law driving
-expo       = 0    # power-law exponent
+expo       = 0     # power-law exponent
 tdriv_duration    = 1   # time for which turbulence is driven
 tcorr      = 1.
 dt_turb_update = 0.1
@@ -87,11 +87,12 @@ rho_0              = 1.0
 pgas_0             = 1.0
 
 smoothing_thickness  = 0.0025 # must be very small for rapid cooling 
+                              # probably should vary with resolution
 density_contrast     = 100.000000
-velocity             = 0.645497
+velocity             = 1.0
 z_interface          = 0.0
 t_cool_start         = 0.0
-dt_cutoff            = 3.0e-4
+dt_cutoff            = 1.0e-4
 cfl_cool             = 0.25
 T_floor_over_T_cold  = 0.25
 T_peak_over_T_cold   = 4.641588833612778
@@ -111,17 +112,17 @@ ndiag                = 10    # user diagnostic output
 # kappa_iso   = 0.0
 # kappa_aniso = 0.0
 
-user_work_in_loop    = true # turn on user work in loop
-use_frame_tracking = true # switch on/off frame tracking so that gas close to T_peak stays close to the center
-t_frame_tracking_start = 0.1 # time after which we switch on frame-tracking
-n_frame_track = 10 # number of cycles between frame-tracking velocity shifts
-max_vz_frame_tracking = 0.00645497 # maximum velocity shift allowed by frame-tracking
-# T_ft_lo_over_T_cold = 1.0 # lower temperature limit for frame-tracking
-# T_ft_hi_over_T_cold = 5.0 # upper temperature limit for frame-tracking
-ft_use_uppzlim = true # use upper z-limit on gas for which we are frame-tracking
-ft_uppzlim = 0.8 # upper z-limit on gas for which we are frame-tracking
-# ft_use_lowzlim = true # use lower z-limit on gas for which we are frame-tracking
-# ft_lowzlim = 0.1 # lower z-limit on gas for which we are frame-tracking
+user_work_in_loop      = true  # turn on user work in loop
+use_frame_tracking     = true  # switch on/off frame tracking so that gas close to T_peak stays close to the center
+t_frame_tracking_start = 0.1   # time after which we switch on frame-tracking
+n_frame_track          = 10    # number of cycles between frame-tracking velocity shifts
+max_vz_frame_tracking  = 0.00645497 # maximum velocity shift allowed by frame-tracking
+# T_ft_lo_over_T_cold  = 1.0   # lower temperature limit for frame-tracking
+# T_ft_hi_over_T_cold  = 5.0   # upper temperature limit for frame-tracking
+ft_use_uppzlim         = true  # use upper z-limit on gas for which we are frame-tracking
+ft_uppzlim             = 0.8   # upper z-limit on gas for which we are frame-tracking
+# ft_use_lowzlim       = true  # use lower z-limit on gas for which we are frame-tracking
+# ft_lowzlim           = 0.1   # lower z-limit on gas for which we are frame-tracking
 
 <output1>
 file_type   = log        # diagnostic data
@@ -130,14 +131,14 @@ dcycle      = 1         # cycle increment between outputs
 <output2>
 file_type   = hst        # history data dump
 data_format = %12.15e     # Optional data format string
-# dt          = 0.01       # time increment between outputs
-dcycle      = 1          # cycle increment between outputs
+dt          = 0.005       # time increment between outputs
+#dcycle      = 1          # cycle increment between outputs
 
 <output3>
 file_type   = bin        # binary data dump
 variable    = hydro_w    # variables to be output
 # dcycle      = 100          # cycle increment between outputs
-dt          = 11.191162       # time increment between outputs
+dt          = 0.5       # time increment between outputs
 
 <output4>
 file_type   = rst        # restart data dump
@@ -147,21 +148,7 @@ dt_wall     = 3600       # wall-time interval between outputs
 
 <output5>
 file_type  = bin            # Binary data dump
-slice_x1   = 0.0            # slice in X1 plane
-id         = slice_x1       # output id tag
-variable   = hydro_w        # variables to be output
-dt         = 0.5595581      # time increment between outputs
-
-<output6>
-file_type  = bin            # Binary data dump
 slice_x2   = 0.0            # slice in X2 plane
 id         = slice_x2       # output id tag
 variable   = hydro_w        # variables to be output
-dt         = 0.5595581      # time increment between outputs
-
-<output7>
-file_type  = bin            # Binary data dump
-slice_x3   = 0.0            # slice in X3 plane
-id         = slice_x3       # output id tag
-variable   = hydro_w        # variables to be output
-dt         = 0.5595581      # time increment between outputs
+dt         = 0.05      # time increment between outputs
