@@ -1756,7 +1756,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       if ((temp<T_peak_hi) && (temp>T_peak_lo)){
         hvars.the_array[14] = vin*vol; // the small scale diffusive velocity near the cooling surface
         hvars.the_array[15] = ell_T*vol; // the temperature scale height near the cooling surface
-      } else if (teml < T_peak_lo) {
+      } else if (temp < T_peak_lo) {
         hvars.the_array[16] = vin*vol; // vdiff in slightly colder gas
         hvars.the_array[17] = ell_T*vol; // ell_T in slightly colder gas
       } else {
