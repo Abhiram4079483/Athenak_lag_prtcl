@@ -322,7 +322,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         w0(m,IEN,k,j,i) = pgas_0/gm1;
       }
       // add passive scalars
-      if(nscalars>1){
+      if(nscalars>0){
         w0(m,nfluid,k,j,i) = 0.5 * (1.0+std::tanh((z_interface-x3v)/smoothing_thickness));
       }
     });
@@ -732,6 +732,8 @@ void UserTimeStep(Mesh *pm){
   Real beta_hi = ptrml->beta_hi;
   Real heat_coefficient = ptrml->heat_coefficient;
   Real alpha_heat = ptrml->alpha_heat;
+  Real dt_cutoff = ptrml->dt_cutoff;
+  Real cfl_cool = ptrml->cfl_cool;
 
   // find smallest (e/cooling_rate) in each cell
   Kokkos::parallel_reduce("srcterms_cooling_newdt",
@@ -771,8 +773,9 @@ void UserTimeStep(Mesh *pm){
 
       cooling_heating=FLT_MIN+Edot_cool-Edot_heat;
     }
-
-    min_dt = fmin((eint/fabs(cooling_heating)), min_dt);
+    Real dt_cool = cfl_cool * (eint/fabs(cooling_heating));
+    dt_cool = fmax(dt_cool,dt_cutoff);
+    min_dt = fmin(min_dt,dt_cool);
   }, Kokkos::Min<Real>(dtnew_loc));
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &dtnew_loc, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
