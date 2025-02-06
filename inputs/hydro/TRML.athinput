@@ -47,10 +47,11 @@ gamma       = 1.66666666667   # gamma = C_p/C_v
 nscalars    = 1       # number of passive scalars in hydro
 ism_cooling = false   # turn on ism cooling
 hrate       = 0.      # ism heating rate
-conductivity = 0.0    # isotropic thermal conductivity, 9.68e4 in cgs
 fofc        = true    # first-order flux correction
 dfloor = 1.0e-3
 pfloor = 1.0e-4
+#conductivity = 0.0    # isotropic thermal conductivity, 9.68e4 in cgs
+#viscosity   = 0.0     # isotropic kinematic shear viscosity
 #cond_ceiling = 1e10 #ceiling of conductivity
 #sat_hflux   = false     # saturation of heat flux
 # tfloor      = 2.28e-3    # temperature floor in code units, = 10^1.2 K, scales with v0_cgs**2 - for 1.0 kpc and 100 Myr
