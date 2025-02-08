@@ -48,6 +48,8 @@ class TurbulenceDriver {
   Real x_turb_scale_height, y_turb_scale_height, z_turb_scale_height;
   Real x_turb_center, y_turb_center, z_turb_center;
 
+// Input random seed
+  int random_seed = 1;
 
   // functions
   void IncludeInitializeModesTask(std::shared_ptr<TaskList> tl, TaskID start);
