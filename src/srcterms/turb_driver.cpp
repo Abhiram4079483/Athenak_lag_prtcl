@@ -61,6 +61,8 @@ TurbulenceDriver::TurbulenceDriver(MeshBlockPack *pp, ParameterInput *pin) :
   // min kz zero should be 0 for including kz modes and 1 for not including
   min_kz = pin->GetOrAddInteger("turb_driving", "min_kz", 0);
   max_kz = pin->GetOrAddInteger("turb_driving", "max_kz", nhigh);
+  // Seed for random number generator
+  random_seed = pin->GetOrAddInteger("turb_driving", "random_seed", 1);
   // power-law exponent for isotropic driving
   expo = pin->GetOrAddReal("turb_driving", "expo", 5.0/3.0);
   exp_prp = pin->GetOrAddReal("turb_driving", "exp_prp", 5.0/3.0);
@@ -178,7 +180,7 @@ void TurbulenceDriver::Initialize() {
     force_tmp1_(m,n,k,j,i) = 0.0;
   });
 
-  rstate.idum = -1;
+  rstate.idum = -random_seed;
 
   auto kx_mode_ = kx_mode;
   auto ky_mode_ = ky_mode;
