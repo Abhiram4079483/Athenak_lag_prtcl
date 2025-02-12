@@ -1329,8 +1329,6 @@ void Diagnostic(Mesh *pm) {
 
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
-  Real T_cold_hi = ptrml->T_cold_hi;
-  Real T_hot_lo  = ptrml->T_hot_lo;
   Real velocity  = ptrml->velocity;
 
   // For calculating cooling rate
@@ -1461,7 +1459,11 @@ void Diagnostic(Mesh *pm) {
      Kokkos::Min<Real>(min_z_vely),
      Kokkos::Max<Real>(max_z_vely));
   Real dt_hyd  = (is_mhd) ? pmbp->pmhd->dtnew        : pmbp->phydro->dtnew;
-  Real dt_cond = (is_mhd) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
+  auto *pcond = (is_mhd) ? pmbp->pmhd->pcond : pmbp->phydro->pcond;
+  Real dt_cond = FLT_MAX;
+  if (pcond != nullptr) {
+    Real dt_cond = (is_mhd) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
+  }
   Real dt_src  = (is_mhd) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
   Real dt_user  = pmbp->pmesh->pgen->dtnew;
 #if MPI_PARALLEL_ENABLED
@@ -1610,6 +1612,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   Real lxmax3 = pm->mesh_size.x3max;
   Real lxmin3 = pm->mesh_size.x3min;
 
+  // Real T_peak = ptrml->T_peak;
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
   Real T_cold_hi = ptrml->T_cold_hi;
@@ -1719,6 +1722,32 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       hvars.the_array[13] = vol; // volume below T_hot
     }
     
+    // Get the area contributed by the surface above and to the right
+    // of the current cell
+    // Initialize Cube to store relative data
+    // Real v0,v1,v2,v3,v4,v5,v6,v7;
+    // Real iso = log10(T_peak);
+    // if (use_e) {
+    //   v0 = log10(gm1*w0(m,IEN,k  ,j  ,i  )/w0(m,IDN,k  ,j  ,i  )) - iso;
+    //   v1 = log10(gm1*w0(m,IEN,k  ,j  ,i+1)/w0(m,IDN,k  ,j  ,i+1)) - iso;
+    //   v2 = log10(gm1*w0(m,IEN,k  ,j+1,i+1)/w0(m,IDN,k  ,j+1,i+1)) - iso;
+    //   v3 = log10(gm1*w0(m,IEN,k  ,j+1,i  )/w0(m,IDN,k  ,j+1,i  )) - iso;
+    //   v4 = log10(gm1*w0(m,IEN,k+1,j  ,i  )/w0(m,IDN,k+1,j  ,i  )) - iso;
+    //   v5 = log10(gm1*w0(m,IEN,k+1,j  ,i+1)/w0(m,IDN,k+1,j  ,i+1)) - iso;
+    //   v6 = log10(gm1*w0(m,IEN,k+1,j+1,i+1)/w0(m,IDN,k+1,j+1,i+1)) - iso;
+    //   v7 = log10(gm1*w0(m,IEN,k+1,j+1,i  )/w0(m,IDN,k+1,j+1,i  )) - iso;
+    // } else {
+    //   v0 = log10(w0(m,ITM,k  ,j  ,i  )) - iso;
+    //   v1 = log10(w0(m,ITM,k  ,j  ,i+1)) - iso;
+    //   v2 = log10(w0(m,ITM,k  ,j+1,i+1)) - iso;
+    //   v3 = log10(w0(m,ITM,k  ,j+1,i  )) - iso;
+    //   v4 = log10(w0(m,ITM,k+1,j  ,i  )) - iso;
+    //   v5 = log10(w0(m,ITM,k+1,j  ,i+1)) - iso;
+    //   v6 = log10(w0(m,ITM,k+1,j+1,i+1)) - iso;
+    //   v7 = log10(w0(m,ITM,k+1,j+1,i  )) - iso;
+    // }
+    // Cube c = Cube(v0, v1, v2, v3, v4, v5, v6, v7);
+    // hvars.the_array[14] = 1.0;//process_cube(c);
     // get small scale diffusion velocity for gas selected to
     // be the peak cooling region
     if ((temp<T_hot_lo) && (temp>T_cold_hi)){
