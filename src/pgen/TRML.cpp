@@ -1542,7 +1542,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nsum = 21;
+  int nsum = 30;
   if (nscalars>0) nsum = nsum+2;
   int nother_hist = 7;
   int nuser = nsum+nother_hist;
@@ -1562,20 +1562,29 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   pdata->label[nhi++] = "V_pk ";
   pdata->label[nhi++] = "Zavg_pk "; // 5
   pdata->label[nhi++] = "vysq_c ";
+  pdata->label[nhi++] = "momx_c ";
+  pdata->label[nhi++] = "kex_c ";
   pdata->label[nhi++] = "V_c ";
-  pdata->label[nhi++] = "vysq_ci ";
+  pdata->label[nhi++] = "vysq_ci "; // 10
   pdata->label[nhi++] = "V_ci ";
-  pdata->label[nhi++] = "vysq_h "; // 10
-  pdata->label[nhi++] = "V_h ";
+  pdata->label[nhi++] = "vysq_h ";
+  pdata->label[nhi++] = "momx_h ";
+  pdata->label[nhi++] = "kex_h ";
+  pdata->label[nhi++] = "V_h "; // 15
   pdata->label[nhi++] = "vysq_hi ";
   pdata->label[nhi++] = "V_hi ";
-  pdata->label[nhi++] = "area ";
-  pdata->label[nhi++] = "vdiff_pk "; // 15
+  pdata->label[nhi++] = "area1 ";
+  pdata->label[nhi++] = "area2 ";
+  pdata->label[nhi++] = "area4 "; // 20
+  pdata->label[nhi++] = "vd_pk ";
+  pdata->label[nhi++] = "vd_pk_dx ";
   pdata->label[nhi++] = "ell_T_pk ";
-  pdata->label[nhi++] = "vdiff_ci ";
+  pdata->label[nhi++] = "vd_ci ";
+  pdata->label[nhi++] = "vd_ci_dx "; // 25
   pdata->label[nhi++] = "ell_T_ci ";
-  pdata->label[nhi++] = "vdiff_hi ";
-  pdata->label[nhi++] = "ell_T_hi "; // 20
+  pdata->label[nhi++] = "vd_hi ";
+  pdata->label[nhi++] = "vd_hi_dx ";
+  pdata->label[nhi++] = "ell_T_hi "; // 29
   if (nscalars>0){
     pdata->label[nhi++] = "scalar_xmom ";
     pdata->label[nhi++] = "scalar_xener ";
@@ -1706,22 +1715,26 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 
     if ((temp<T_cold_hi)){
       hvars.the_array[6] = SQR(vely)*vol; // rms y velocity in T_cold gas
-      hvars.the_array[7] = vol; // volume of T_cold gas
+      hvars.the_array[7] = dens*velx*vol; // x-momentum in T_cold gas
+      hvars.the_array[8] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_cold gas
+      hvars.the_array[9] = vol; // volume of T_cold gas
     }
 
     if ((temp>T_cold_hi) && (temp<T_peak_lo)) {
-      hvars.the_array[8] = SQR(vely)*vol; // rms y velocity just above T_cold
-      hvars.the_array[9] = vol; // volume just above T_cold
+      hvars.the_array[10] = SQR(vely)*vol; // rms y velocity just above T_cold
+      hvars.the_array[11] = vol; // volume just above T_cold
     }
 
     if ((temp>T_hot_lo)){
-      hvars.the_array[10] = SQR(vely)*vol; // rms y velocity in T_hot gas
-      hvars.the_array[11] = vol; // volume in T_hot gas
+      hvars.the_array[12] = SQR(vely)*vol; // rms y velocity in T_hot gas
+      hvars.the_array[13] = dens*velx*vol; // x-momentum in T_hot gas
+      hvars.the_array[14] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_hot gas
+      hvars.the_array[15] = vol; // volume in T_hot gas
     }
 
     if ((temp<T_hot_lo) && (temp>T_peak_hi)){
-      hvars.the_array[12] = SQR(vely)*vol; // rms y velocity below T_hot
-      hvars.the_array[13] = vol; // volume below T_hot
+      hvars.the_array[16] = SQR(vely)*vol; // rms y velocity below T_hot
+      hvars.the_array[17] = vol; // volume below T_hot
     }
     
     // Get the area contributed by the surface above and to the right
@@ -1729,27 +1742,31 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     // Initialize Cube to store relative data
     Real v0,v1,v2,v3,v4,v5,v6,v7;
     Real iso = log10(T_peak);
-    if (use_e) {
-      v0 = log10(gm1*w0(m,IEN,k  ,j  ,i  )/w0(m,IDN,k  ,j  ,i  )) - iso;
-      v1 = log10(gm1*w0(m,IEN,k  ,j  ,i+1)/w0(m,IDN,k  ,j  ,i+1)) - iso;
-      v2 = log10(gm1*w0(m,IEN,k  ,j+1,i+1)/w0(m,IDN,k  ,j+1,i+1)) - iso;
-      v3 = log10(gm1*w0(m,IEN,k  ,j+1,i  )/w0(m,IDN,k  ,j+1,i  )) - iso;
-      v4 = log10(gm1*w0(m,IEN,k+1,j  ,i  )/w0(m,IDN,k+1,j  ,i  )) - iso;
-      v5 = log10(gm1*w0(m,IEN,k+1,j  ,i+1)/w0(m,IDN,k+1,j  ,i+1)) - iso;
-      v6 = log10(gm1*w0(m,IEN,k+1,j+1,i+1)/w0(m,IDN,k+1,j+1,i+1)) - iso;
-      v7 = log10(gm1*w0(m,IEN,k+1,j+1,i  )/w0(m,IDN,k+1,j+1,i  )) - iso;
-    } else {
-      v0 = log10(w0(m,ITM,k  ,j  ,i  )) - iso;
-      v1 = log10(w0(m,ITM,k  ,j  ,i+1)) - iso;
-      v2 = log10(w0(m,ITM,k  ,j+1,i+1)) - iso;
-      v3 = log10(w0(m,ITM,k  ,j+1,i  )) - iso;
-      v4 = log10(w0(m,ITM,k+1,j  ,i  )) - iso;
-      v5 = log10(w0(m,ITM,k+1,j  ,i+1)) - iso;
-      v6 = log10(w0(m,ITM,k+1,j+1,i+1)) - iso;
-      v7 = log10(w0(m,ITM,k+1,j+1,i  )) - iso;
+    int ns = 0;
+    for (int s = 1; s<8; s*=2) {
+      if (use_e) {
+        v0 = log10(gm1*w0(m,IEN,k  ,j  ,i  )/w0(m,IDN,k  ,j  ,i  )) - iso;
+        v1 = log10(gm1*w0(m,IEN,k  ,j  ,i+s)/w0(m,IDN,k  ,j  ,i+s)) - iso;
+        v2 = log10(gm1*w0(m,IEN,k  ,j+s,i+s)/w0(m,IDN,k  ,j+s,i+s)) - iso;
+        v3 = log10(gm1*w0(m,IEN,k  ,j+s,i  )/w0(m,IDN,k  ,j+s,i  )) - iso;
+        v4 = log10(gm1*w0(m,IEN,k+s,j  ,i  )/w0(m,IDN,k+s,j  ,i  )) - iso;
+        v5 = log10(gm1*w0(m,IEN,k+s,j  ,i+s)/w0(m,IDN,k+s,j  ,i+s)) - iso;
+        v6 = log10(gm1*w0(m,IEN,k+s,j+s,i+s)/w0(m,IDN,k+s,j+s,i+s)) - iso;
+        v7 = log10(gm1*w0(m,IEN,k+s,j+s,i  )/w0(m,IDN,k+s,j+s,i  )) - iso;
+      } else {
+        v0 = log10(w0(m,ITM,k  ,j  ,i  )) - iso;
+        v1 = log10(w0(m,ITM,k  ,j  ,i+s)) - iso;
+        v2 = log10(w0(m,ITM,k  ,j+s,i+s)) - iso;
+        v3 = log10(w0(m,ITM,k  ,j+s,i  )) - iso;
+        v4 = log10(w0(m,ITM,k+s,j  ,i  )) - iso;
+        v5 = log10(w0(m,ITM,k+s,j  ,i+s)) - iso;
+        v6 = log10(w0(m,ITM,k+s,j+s,i+s)) - iso;
+        v7 = log10(w0(m,ITM,k+s,j+s,i  )) - iso;
+      }
+      Cube c = Cube(v0, v1, v2, v3, v4, v5, v6, v7);
+      hvars.the_array[18+ns] = process_cube(c)*dA;
+      ns++;
     }
-    Cube c = Cube(v0, v1, v2, v3, v4, v5, v6, v7);
-    hvars.the_array[14] = process_cube(c)*dA;
     // get small scale diffusion velocity for gas selected to
     // be the peak cooling region
     if ((temp<T_hot_lo) && (temp>T_cold_hi)){
@@ -1787,21 +1804,25 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       Real vin_grady = (vin_jp1-vin_jm1)/(2.0*size.d_view(m).dx2);
       Real vin_gradz = (vin_kp1-vin_km1)/(2.0*size.d_view(m).dx3);
       Real vin = -1*ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
+      Real vin_dx = -2*size.d_view(m).dx1*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
       if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-        hvars.the_array[15] = vin*vol; // the small scale diffusive velocity near the cooling surface
-        hvars.the_array[16] = ell_T*vol; // the temperature scale height near the cooling surface
+        hvars.the_array[21] = vin*vol; // the small scale diffusive velocity near the cooling surface
+        hvars.the_array[22] = vin_dx*vol; // different measurement of vdiff
+        hvars.the_array[23] = ell_T*vol; // the temperature scale height near the cooling surface
       } else if (temp < T_peak_lo) {
-        hvars.the_array[17] = vin*vol; // vdiff in slightly colder gas
-        hvars.the_array[18] = ell_T*vol; // ell_T in slightly colder gas
+        hvars.the_array[24] = vin*vol; // vdiff in slightly colder gas
+        hvars.the_array[25] = vin_dx*vol; // vdiff in slightly colder gas
+        hvars.the_array[26] = ell_T*vol; // ell_T in slightly colder gas
       } else {
-        hvars.the_array[19] = vin*vol; // vdiff in slightly hotter gas
-        hvars.the_array[20] = ell_T*vol; // ell_T in slightly hotter gas
+        hvars.the_array[27] = vin*vol; // vdiff in slightly hotter gas
+        hvars.the_array[28] = vin_dx*vol; // vdiff in slightly hotter gas
+        hvars.the_array[29] = ell_T*vol; // ell_T in slightly hotter gas
       }
     }
 
     if (nscalars > 0){
-      hvars.the_array[21] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[22] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars.the_array[30] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars.the_array[31] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
     // fill min/max and cooling parts of the_array with zeros
     for (int n=nsum; n<nsum+nother_hist; ++n) {

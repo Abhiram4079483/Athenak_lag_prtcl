@@ -7,7 +7,7 @@ problem   = TRML
 basename  = TRML        # problem ID: basename of output filenames
 
 <mesh>
-nghost    = 3         # Number of ghost cells
+nghost    = 4         # Number of ghost cells
 nx1       = @nx1@     # Number of zones in X1-direction
 x1min     = -0.5      # minimum value of X1
 x1max     = 0.5       # maximum value of X1
