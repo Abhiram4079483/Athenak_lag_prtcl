@@ -1883,10 +1883,10 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   // a global sum
   if (global_variable::my_rank == 0){
     pdata->hdata[nsum  ] = ptrml->tot_coolrate;
-    pdata->hdata[nsum+1] = min_z_peak;
-    pdata->hdata[nsum+2] = max_z_peak;
-    pdata->hdata[nsum+3] = min_z_shear;
-    pdata->hdata[nsum+4] = max_z_shear;
+    pdata->hdata[nsum+1] = min_z_shear;
+    pdata->hdata[nsum+2] = max_z_shear;
+    pdata->hdata[nsum+3] = min_z_peak;
+    pdata->hdata[nsum+4] = max_z_peak;
     pdata->hdata[nsum+5] = min_z_vely;
     pdata->hdata[nsum+6] = max_z_vely;
   }
