@@ -1,7 +1,7 @@
 #!/bin/bash
 
 #SBATCH --partition gpu
-#SBATCH --constraint a100-80gb
+#SBATCH --constraint h100
 #SBATCH --nodes @nnodes@
 #SBATCH --ntasks @ntasks@
 #SBATCH --ntasks-per-node @ntasks_per_node@
@@ -24,4 +24,11 @@ cp -r $build/* $rundir/
 cp $input $rundir/
 cd $rundir
 
-srun --cpu-bind=cores $rundir/src/athena -i $input
+
+start=`date +%s`
+srun --cpu-bind=cores $rundir/src/athena -i $input 1> std_out.txt 2> std_err.txt
+end=`date +%s`
+runtime=$((end-start))
+
+touch runtime.txt
+"Runtime: $runtime seconds" > runtime.txt
