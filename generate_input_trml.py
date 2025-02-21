@@ -11,15 +11,15 @@ locals().update(args)
 
 if __name__ == '__main__':
     # resolution
-    Nx_vals = [64]
+    Nx_vals = [256]
     # Mach number
     Ms = [0.5]
     # density contrasts
     chis = [1e2]
     # xi = tshear/tcool
-    xis = [1e2]
+    xis = [1e1,3e1,1e2,3e2,1e3]
     # riemann solver
-    rsolver = ["roe","hllc"]
+    rsolver = ["hllc"]
     # options for hydrodynamics
     #hyd_ops = ["hydro"]
 

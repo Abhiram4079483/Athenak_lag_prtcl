@@ -1703,7 +1703,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       hvars.the_array[1] = (etot+work)*dA*velz; // top energy flux
     }
     else if (fabs(x3v-lxmin3) < dz) {
-      hvars.the_array[2] = dens*dA*velz;
+      hvars.the_array[2] = dens*dA*velz; // mass flux bottom
     }
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
       hvars.the_array[3] = SQR(vely)*vol; // rms y velocity near T_peak

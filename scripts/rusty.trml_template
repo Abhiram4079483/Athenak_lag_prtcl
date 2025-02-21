@@ -31,4 +31,4 @@ end=`date +%s`
 runtime=$((end-start))
 
 touch runtime.txt
-"Runtime: $runtime seconds" > runtime.txt
+echo "$runtime" > runtime.txt
