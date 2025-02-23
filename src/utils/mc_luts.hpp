@@ -398,7 +398,7 @@ const char* tiling2(signed char i1) {
 //-----------------------------------------------------------------------------
 KOKKOS_INLINE_FUNCTION
 signed char test3(signed char i1) {
-  static const char test3[24] = {
+  static const signed char test3[24] = {
   /*   5: 0,    2,                 */    5,
   /*  33: 0,             5,        */    1,
   /* 129: 0,                   7,  */    4,
@@ -529,7 +529,7 @@ const char* tiling3_2(signed char i1) {
 //-----------------------------------------------------------------------------
 KOKKOS_INLINE_FUNCTION
 signed char test4(signed char i1) {
-  static const char test4[8] = {
+  static const signed char test4[8] = {
   /*  65: 0,                6,     */   7,
   /* 130:    1,                7,  */   7,
   /*  20:       2,    4,           */   7,
@@ -682,7 +682,7 @@ const char* tiling5(signed char i1) {
 //-----------------------------------------------------------------------------
 KOKKOS_INLINE_FUNCTION
 signed char test6(signed char i1, signed char i2) {
-  static const char test6[48][3] = {
+  static const signed char test6[48][3] = {
   /*  67: 0, 1,             6,     */  {  2,  7,  10  },
   /* 131: 0, 1,                7,  */  {  4,  7,  11  },
   /*  21: 0,    2,    4,           */  {  5,  7,   1  },
@@ -960,7 +960,7 @@ const char* tiling6_2(signed char i1) {
 //-----------------------------------------------------------------------------
 KOKKOS_INLINE_FUNCTION
 signed char test7(signed char i1, signed char i2) {
-  static const char test7[16][5] = {
+  static const signed char test7[16][5] = {
   /*  37: 0,    2,       5,        */  {  1,  2,  5,  7,   1 },
   /* 133: 0,    2,             7,  */  {  3,  4,  5,  7,   3 },
   /* 161: 0,             5,    7,  */  {  4,  1,  6,  7,   4 },
@@ -1821,7 +1821,7 @@ signed char test13(signed char i1, signed char i2) {
 /* 13: sub configs */
 KOKKOS_INLINE_FUNCTION
 signed char subconfig13(signed char i1) {
-  static const char subconfig13[64] = {
+  static const signed char subconfig13[64] = {
   /*  0: 0,0,0,0,0,0 */   0,
   /*  1: 1,0,0,0,0,0 */   1,
   /*  2: 0,1,0,0,0,0 */   2,
