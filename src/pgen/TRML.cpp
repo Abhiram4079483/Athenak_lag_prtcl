@@ -1543,9 +1543,13 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
   int nsum = 30;
+  // Store nsum0 in the first array and rest in the second array
+  int nsum0 = 18; 
   if (nscalars>0) nsum = nsum+2;
-  int nother_hist = 7;
+  int nsum1 = nsum-nsum0;
+  int nother_hist = 7; // history variables that are not global sums
   int nuser = nsum+nother_hist;
+  int nuser1 = nsum1+nother_hist; // nother_hist are stored in the second array
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -1644,15 +1648,16 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
-  array_sum::GlobalSum sum_this_mb;
+  array_sum::GlobalSum sum_this_mb0, sum_this_mb1;
   // store data into hdata array
   for (int n=0; n<NREDUCTION_VARIABLES; ++n) {
-    sum_this_mb.the_array[n] = 0.0;
+    sum_this_mb0.the_array[n] = 0.0;
+    sum_this_mb1.the_array[n] = 0.0;
   }
 
 
   Kokkos::parallel_reduce("UserHistSums",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum,
+  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum0, array_sum::GlobalSum &mb_sum1,
   Real &min_z_peak_, Real &max_z_peak_, Real &min_z_shear_, Real &max_z_shear_,
   Real &min_z_vely_, Real &max_z_vely_) {
     // compute n,k,j,i indices of thread
@@ -1697,44 +1702,45 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     }
 
 
-    array_sum::GlobalSum hvars;
+    array_sum::GlobalSum hvars0, hvars1;
+    // Let's put first 18 variables in hvars0 and the rest in hvars1
     if (fabs(x3v-lxmax3) < dz) {
-      hvars.the_array[0] = dens*dA*velz; // top mass flux
-      hvars.the_array[1] = (etot+work)*dA*velz; // top energy flux
+      hvars0.the_array[0] = dens*dA*velz; // top mass flux
+      hvars0.the_array[1] = (etot+work)*dA*velz; // top energy flux
     }
     else if (fabs(x3v-lxmin3) < dz) {
-      hvars.the_array[2] = dens*dA*velz; // mass flux bottom
+      hvars0.the_array[2] = dens*dA*velz; // mass flux bottom
     }
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-      hvars.the_array[3] = SQR(vely)*vol; // rms y velocity near T_peak
-      hvars.the_array[4] = vol; // volume near T_peak
-      hvars.the_array[5] = x3v*vol;// average height of gas near T_peak
+      hvars0.the_array[3] = SQR(vely)*vol; // rms y velocity near T_peak
+      hvars0.the_array[4] = vol; // volume near T_peak
+      hvars0.the_array[5] = x3v*vol;// average height of gas near T_peak
       min_z_peak_ = fmin(x3v,min_z_peak_);
       max_z_peak_ = fmax(x3v,max_z_peak_);
     }
 
     if ((temp<T_cold_hi)){
-      hvars.the_array[6] = SQR(vely)*vol; // rms y velocity in T_cold gas
-      hvars.the_array[7] = dens*velx*vol; // x-momentum in T_cold gas
-      hvars.the_array[8] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_cold gas
-      hvars.the_array[9] = vol; // volume of T_cold gas
+      hvars0.the_array[6] = SQR(vely)*vol; // rms y velocity in T_cold gas
+      hvars0.the_array[7] = dens*velx*vol; // x-momentum in T_cold gas
+      hvars0.the_array[8] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_cold gas
+      hvars0.the_array[9] = vol; // volume of T_cold gas
     }
 
     if ((temp>T_cold_hi) && (temp<T_peak_lo)) {
-      hvars.the_array[10] = SQR(vely)*vol; // rms y velocity just above T_cold
-      hvars.the_array[11] = vol; // volume just above T_cold
+      hvars0.the_array[10] = SQR(vely)*vol; // rms y velocity just above T_cold
+      hvars0.the_array[11] = vol; // volume just above T_cold
     }
 
     if ((temp>T_hot_lo)){
-      hvars.the_array[12] = SQR(vely)*vol; // rms y velocity in T_hot gas
-      hvars.the_array[13] = dens*velx*vol; // x-momentum in T_hot gas
-      hvars.the_array[14] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_hot gas
-      hvars.the_array[15] = vol; // volume in T_hot gas
+      hvars0.the_array[12] = SQR(vely)*vol; // rms y velocity in T_hot gas
+      hvars0.the_array[13] = dens*velx*vol; // x-momentum in T_hot gas
+      hvars0.the_array[14] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_hot gas
+      hvars0.the_array[15] = vol; // volume in T_hot gas
     }
 
     if ((temp<T_hot_lo) && (temp>T_peak_hi)){
-      hvars.the_array[16] = SQR(vely)*vol; // rms y velocity below T_hot
-      hvars.the_array[17] = vol; // volume below T_hot
+      hvars0.the_array[16] = SQR(vely)*vol; // rms y velocity below T_hot
+      hvars0.the_array[17] = vol; // volume below T_hot
     }
     
     // Get the area contributed by the surface above and to the right
@@ -1764,7 +1770,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
         v7 = log10(w0(m,ITM,k+s,j+s,i  )) - iso;
       }
       Cube c = Cube(v0, v1, v2, v3, v4, v5, v6, v7);
-      hvars.the_array[18+ns] = process_cube(c)*dA;
+      hvars1.the_array[ns] = process_cube(c)*dA;
       ns++;
     }
     // get small scale diffusion velocity for gas selected to
@@ -1806,35 +1812,39 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       Real vin = -1*ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
       Real vin_dx = -2*size.d_view(m).dx1*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
       if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-        hvars.the_array[21] = vin*vol; // the small scale diffusive velocity near the cooling surface
-        hvars.the_array[22] = vin_dx*vol; // different measurement of vdiff
-        hvars.the_array[23] = ell_T*vol; // the temperature scale height near the cooling surface
+        hvars1.the_array[3] = vin*vol; // the small scale diffusive velocity near the cooling surface
+        hvars1.the_array[4] = vin_dx*vol; // different measurement of vdiff
+        hvars1.the_array[5] = ell_T*vol; // the temperature scale height near the cooling surface
       } else if (temp < T_peak_lo) {
-        hvars.the_array[24] = vin*vol; // vdiff in slightly colder gas
-        hvars.the_array[25] = vin_dx*vol; // vdiff in slightly colder gas
-        hvars.the_array[26] = ell_T*vol; // ell_T in slightly colder gas
+        hvars1.the_array[6] = vin*vol; // vdiff in slightly colder gas
+        hvars1.the_array[7] = vin_dx*vol; // vdiff in slightly colder gas
+        hvars1.the_array[8] = ell_T*vol; // ell_T in slightly colder gas
       } else {
-        hvars.the_array[27] = vin*vol; // vdiff in slightly hotter gas
-        hvars.the_array[28] = vin_dx*vol; // vdiff in slightly hotter gas
-        hvars.the_array[29] = ell_T*vol; // ell_T in slightly hotter gas
+        hvars1.the_array[9] = vin*vol; // vdiff in slightly hotter gas
+        hvars1.the_array[10] = vin_dx*vol; // vdiff in slightly hotter gas
+        hvars1.the_array[11] = ell_T*vol; // ell_T in slightly hotter gas
       }
     }
 
     if (nscalars > 0){
-      hvars.the_array[30] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[31] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars1.the_array[12] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars1.the_array[13] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
     // fill min/max and cooling parts of the_array with zeros
-    for (int n=nsum; n<nsum+nother_hist; ++n) {
-      hvars.the_array[n] = 0.0;
+    for (int n=nsum1; n<nsum1+nother_hist; ++n) {
+      hvars1.the_array[n] = 0.0;
     }
     // fill redundant variables with 0
-    for (int n=nuser; n<NREDUCTION_VARIABLES; ++n) {
-      hvars.the_array[n] = 0.0;
+    for (int n=nsum0; n<NREDUCTION_VARIABLES; ++n) {
+      hvars0.the_array[n] = 0.0;
+    }
+    for (int n=nuser1; n<NREDUCTION_VARIABLES; ++n) {
+      hvars1.the_array[n] = 0.0;
     }
 
     // sum into parallel reduce
-    mb_sum += hvars;
+    mb_sum0 += hvars0;
+    mb_sum1 += hvars1;
 
     if (velx > -0.45 * velocity) {
       min_z_shear_ = fmin(x3v,min_z_shear_); // minimum height of gas with v_x > -0.45 velocity
@@ -1848,7 +1858,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       min_z_vely_ = fmin(x3v, min_z_vely_);
       max_z_vely_ = fmax(x3v, max_z_vely_);
     }
-  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb),
+  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb0),
+     Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb1),
      Kokkos::Min<Real>(min_z_peak),
      Kokkos::Max<Real>(max_z_peak),
      Kokkos::Min<Real>(min_z_shear),
@@ -1874,7 +1885,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 
   // store data into hdata array
   for (int n=0; n<nsum; ++n) {
-    pdata->hdata[n] = sum_this_mb.the_array[n];
+    pdata->hdata[n] = (n < nsum0) ? sum_this_mb0.the_array[n] : sum_this_mb1.the_array[n-nsum0];
   }
   // The history variables added undergo an MPI_Reduce before writing the output.
   // Since we have already reduced the following variables, we shall only store them in the master processor.

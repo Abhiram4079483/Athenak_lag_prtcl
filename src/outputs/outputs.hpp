@@ -17,9 +17,9 @@
 #include "io_wrapper.hpp"
 
 #define NHISTORY_VARIABLES 40
-#if NHISTORY_VARIABLES > NREDUCTION_VARIABLES
-    #error NHISTORY > NREDUCTION in outputs.hpp
-#endif
+// #if NHISTORY_VARIABLES > NREDUCTION_VARIABLES
+//     #error NHISTORY > NREDUCTION in outputs.hpp
+// #endif
 
 #define NOUTPUT_CHOICES 157
 // choices for output variables used in <ouput> blocks in input file
