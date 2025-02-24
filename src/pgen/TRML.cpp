@@ -135,6 +135,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->gamma_adi         = eos.gamma;
   ptrml->dfloor            = eos.dfloor;
   ptrml->pfloor            = eos.pfloor;
+  Real pfloor              = ptrml->pfloor;
   Real number_density      = pin->GetOrAddReal("problem", "n0", 0.1);
   Real rho_0               = pin->GetReal("problem", "rho_0");
   ptrml->rho_0             = rho_0;
@@ -354,12 +355,14 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       }
       if(B_z_prof == "tanh") tanh_mag = true;
       else if(B_z_prof == "sin") sin_mag = true;
-      Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
+      Real plasma_beta = pin->GetOrAddReal("problem", "plasma_beta", 100.0);
       Real B_z_thickness = pin->GetOrAddReal("problem", "B_z_thickness", smoothing_thickness);
       bool B_use_z_boundlim = pin->GetOrAddBoolean("problem", "B_use_z_boundlim", false);
       Real B_z_uppboundary = pin->GetOrAddReal("problem", "B_z_uppboundary", lz_max-4.*smoothing_thickness);
       Real B_z_lowboundary = pin->GetOrAddReal("problem", "B_z_lowboundary", lz_min+4.*smoothing_thickness);
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
+      // parameter to scale the initial magnetic field according to the compression ratio
+      bool B_dens_ratio = pin->GetOrAddBoolean("problem", "B_dens_ratio", false); 
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
         Real &x3min = size.d_view(m).x3min;
@@ -381,13 +384,18 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
           if(x3v > B_z_uppboundary) z_weight *= std::exp(-2.*(x3v-B_z_uppboundary)/B_z_thickness);
           if(x3v < B_z_lowboundary) z_weight *= std::exp(-2.*(B_z_lowboundary-x3v)/B_z_thickness);
         }
-        b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if(B_dens_ratio){
+          // Scale the magnetic field according to the compression ratio
+          Real dens_ratio = (density_contrast + (1.0-density_contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
+          z_weight *= pow(dens_ratio,2./3.);
+        }
+        b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
 
-        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
 
       });
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
@@ -395,7 +403,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         bcc0_(m,IBX,k,j,i) = 0.5*(b0_.x1f(m,k,j,i) + b0_.x1f(m,k  ,j  ,i+1));
         bcc0_(m,IBY,k,j,i) = 0.5*(b0_.x2f(m,k,j,i) + b0_.x2f(m,k  ,j+1,i  ));
         bcc0_(m,IBZ,k,j,i) = 0.5*(b0_.x3f(m,k,j,i) + b0_.x3f(m,k+1,j  ,i  ));
-
+        // If the magnetic field is scaled according to the compression ratio,
+        // Adjust the thermal pressure such that the net pressure is conserved
+        if(B_dens_ratio){
+          Real B_sq = SQR(bcc0_(m,IBX,k,j,i)) + SQR(bcc0_(m,IBY,k,j,i)) + SQR(bcc0_(m,IBZ,k,j,i));
+          Real pgas = fmax(w0(m,IEN,k,j,i)*gm1-0.5*B_sq, pfloor);
+          w0(m,IEN,k,j,i) = gm1 * pgas;
+        }
       });
       // Convert primitives to conserved
       pmbp->pmhd->peos->PrimToCons(w0, bcc0_, u0, 0, n1m1, 0, n2m1, 0, n3m1);
