@@ -1,4 +1,4 @@
-# AthenaXXX input file for hydro turbulence
+# AthenaXXX input file for hydro TRML setup
 
 <comment>
 problem   = TRML
@@ -24,7 +24,7 @@ nx3       = @nx3@     # Number of zones in X3-direction
 x3min     = -0.5      # minimum value of X3
 x3max     = 1.0       # maximum value of X3
 ix3_bc    = outflow   # Inner-X3 boundary condition flag
-ox3_bc    = user      # Outer-X3 boundary condition flag
+ox3_bc    = outflow   # Outer-X3 boundary condition flag
 
 <meshblock>
 nx1       = @nx1_mb@  # Number of cells in each MeshBlock, X1-dir
