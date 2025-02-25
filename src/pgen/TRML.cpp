@@ -3,7 +3,7 @@
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
 //========================================================================================
-//! \file turb_ti.cpp
+//! \file TRML.cpp
 //! \brief Problem generator for TRML
 //! - written by Rajsekhar Mohapatra 2022-2023 (Athenak version of Drummond Fielding's TRML setup)
 
@@ -31,6 +31,7 @@
 #include "srcterms/ismcooling.hpp"
 #include "globals.hpp"
 #include "units/units.hpp"
+#include "utils/marching_cubes.hpp"
 #include "utils/random.hpp"
 #include "srcterms/turb_driver.hpp"
 // #include "turb_init.hpp"
@@ -50,8 +51,7 @@ struct pgen_trml {
   Real ztop, zbot;
   Real T_cold, T_hot, T_peak, T_cutoff, T_floor, epsilon_T;
   Real T_peak_lo, T_peak_hi;
-  Real T_cold_lo, T_cold_hi;
-  Real T_hot_lo, T_hot_hi;
+  Real T_hot_lo, T_cold_hi;
   Real beta_lo, beta_hi, alpha_heat, heat_coefficient;
   Real dt_cutoff, cfl_cool;
   Real smoothing_thickness, z_interface;
@@ -135,6 +135,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->gamma_adi         = eos.gamma;
   ptrml->dfloor            = eos.dfloor;
   ptrml->pfloor            = eos.pfloor;
+  Real pfloor              = ptrml->pfloor;
   Real number_density      = pin->GetOrAddReal("problem", "n0", 0.1);
   Real rho_0               = pin->GetReal("problem", "rho_0");
   ptrml->rho_0             = rho_0;
@@ -162,10 +163,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
   ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/20.);
   ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/20.);
-  ptrml->T_cold_lo         = pow(10., std::log10(T_cold) + std::log10(density_contrast)/20.);
   ptrml->T_cold_hi         = pow(10., std::log10(T_cold) + 2 * std::log10(density_contrast)/20.);
   ptrml->T_hot_lo          = pow(10., std::log10(T_hot) - 2 * std::log10(density_contrast)/20.);
-  ptrml->T_hot_hi          = pow(10., std::log10(T_hot) - std::log10(density_contrast)/20.);
 
   Real beta_lo            = pin->GetReal("problem", "beta_lo");
   ptrml->beta_lo           = beta_lo;
@@ -242,13 +241,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   int nx3 = indcs.nx3;
 
   int &ng = indcs.ng;
-  int n1m1 = indcs.nx1 + 2*ng - 1;
-  int n2m1 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng - 1) : 0;
-  int n3m1 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng - 1) : 0;
-
-  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
-  const int nkji = nx3*nx2*nx1;
-  const int nji  = nx2*nx1;
+  int n1m1 = nx1 + 2*ng - 1;
+  int n2m1 = (nx2 > 1)? (nx2 + 2*ng - 1) : 0;
+  int n3m1 = (nx3 > 1)? (nx3 + 2*ng - 1) : 0;
 
   int64_t seed_perturb = pin->GetOrAddInteger("problem","seed_perturb",-1);
   Real sigma_perturb = pin->GetOrAddReal("problem","sigma_perturb",0.0);
@@ -270,10 +265,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     std::cout << std::setprecision(16) << "T_cutoff = " << ptrml->T_cutoff << "\n";
     std::cout << std::setprecision(16) << "T_peak_lo = " << ptrml->T_peak_lo << "\n";
     std::cout << std::setprecision(16) << "T_peak_hi = " << ptrml->T_peak_hi << "\n";
-    std::cout << std::setprecision(16) << "T_cold_lo = " << ptrml->T_cold_lo << "\n";
+    std::cout << std::setprecision(16) << "T_ft_lo = " << ptrml->T_ft_lo << "\n";
+    std::cout << std::setprecision(16) << "T_ft_hi = " << ptrml->T_ft_hi << "\n";
     std::cout << std::setprecision(16) << "T_cold_hi = " << ptrml->T_cold_hi << "\n";
     std::cout << std::setprecision(16) << "T_hot_lo = " << ptrml->T_hot_lo << "\n";
-    std::cout << std::setprecision(16) << "T_hot_hi = " << ptrml->T_hot_hi << "\n";
     std::cout << std::setprecision(16) << "dfloor = " << ptrml->dfloor << "\n";
     std::cout << std::setprecision(16) << "pfloor = " << ptrml->pfloor << "\n";
   }
@@ -324,7 +319,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         w0(m,IEN,k,j,i) = pgas_0/gm1;
       }
       // add passive scalars
-      if(nscalars>1){
+      if(nscalars>0){
         w0(m,nfluid,k,j,i) = 0.5 * (1.0+std::tanh((z_interface-x3v)/smoothing_thickness));
       }
     });
@@ -353,35 +348,54 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         bcc0_(m,IBZ,k,j,i) = 0.0;
       });
 
-      bool uni_mag, tanh_mag, sin_mag;
-      std::string B_z_prof = pin->GetOrAddString("time", "B_z_prof", "uni");  // magnetic field profile
-      if(B_z_prof == "uni") uni_mag = true;
-      else if(B_z_prof == "tanh") tanh_mag = true;
+      bool tanh_mag=false, sin_mag=false;
+      std::string B_z_prof = pin->GetOrAddString("problem", "B_z_prof", "uni");  // magnetic field profile
+      if (global_variable::my_rank == 0) {
+        std::cout << "B_z_prof = " << B_z_prof << "\n";
+      }
+      if(B_z_prof == "tanh") tanh_mag = true;
       else if(B_z_prof == "sin") sin_mag = true;
-      Real beta = pin->GetOrAddReal("problem", "beta", 100.0);
+      Real plasma_beta = pin->GetOrAddReal("problem", "plasma_beta", 100.0);
       Real B_z_thickness = pin->GetOrAddReal("problem", "B_z_thickness", smoothing_thickness);
+      bool B_use_z_boundlim = pin->GetOrAddBoolean("problem", "B_use_z_boundlim", false);
+      Real B_z_uppboundary = pin->GetOrAddReal("problem", "B_z_uppboundary", lz_max-4.*smoothing_thickness);
+      Real B_z_lowboundary = pin->GetOrAddReal("problem", "B_z_lowboundary", lz_min+4.*smoothing_thickness);
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
+      // parameter to scale the initial magnetic field according to the compression ratio
+      bool B_dens_ratio = pin->GetOrAddBoolean("problem", "B_dens_ratio", false); 
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        Real z_weight = 0.0;
-        if(uni_mag){
-          z_weight = 1.0;
-        }
-        else if(tanh_mag){
-          Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
+        Real &x3min = size.d_view(m).x3min;
+        Real &x3max = size.d_view(m).x3max;
+        int nx3 = indcs.nx3;
+        Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
+        Real z_weight = 1.0;
+        if(tanh_mag){
           z_weight = std::tanh((x3v-z_interface)/B_z_thickness);
         }
         else if(sin_mag){
-          Real x3v = CellCenterX(k-ks, nx3, lz_min, lz_max);
           z_weight = std::sin(M_PI*(x3v-z_interface)/B_z_thickness);
         }
-        b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        else{
+          z_weight = 1.0;
+        }
+        if(B_use_z_boundlim){
+          // Smoothly turn off magnetic field at the boundaries, use an exponential function
+          if(x3v > B_z_uppboundary) z_weight *= std::exp(-2.*(x3v-B_z_uppboundary)/B_z_thickness);
+          if(x3v < B_z_lowboundary) z_weight *= std::exp(-2.*(B_z_lowboundary-x3v)/B_z_thickness);
+        }
+        if(B_dens_ratio){
+          // Scale the magnetic field according to the compression ratio
+          Real dens_ratio = (density_contrast + (1.0-density_contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
+          z_weight *= pow(dens_ratio,2./3.);
+        }
+        b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
 
-        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
-        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/beta)*z_weight: 0.0;
+        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
 
       });
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
@@ -389,7 +403,13 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         bcc0_(m,IBX,k,j,i) = 0.5*(b0_.x1f(m,k,j,i) + b0_.x1f(m,k  ,j  ,i+1));
         bcc0_(m,IBY,k,j,i) = 0.5*(b0_.x2f(m,k,j,i) + b0_.x2f(m,k  ,j+1,i  ));
         bcc0_(m,IBZ,k,j,i) = 0.5*(b0_.x3f(m,k,j,i) + b0_.x3f(m,k+1,j  ,i  ));
-
+        // If the magnetic field is scaled according to the compression ratio,
+        // Adjust the thermal pressure such that the net pressure is conserved
+        if(B_dens_ratio){
+          Real B_sq = SQR(bcc0_(m,IBX,k,j,i)) + SQR(bcc0_(m,IBY,k,j,i)) + SQR(bcc0_(m,IBZ,k,j,i));
+          Real pgas = fmax(w0(m,IEN,k,j,i)*gm1-0.5*B_sq, pfloor);
+          w0(m,IEN,k,j,i) = pgas/gm1;
+        }
       });
       // Convert primitives to conserved
       pmbp->pmhd->peos->PrimToCons(w0, bcc0_, u0, 0, n1m1, 0, n2m1, 0, n3m1);
@@ -418,7 +438,6 @@ void UserZBoundaryConditions(Mesh *pm) {
   int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
 
   auto &mb_bcs = pmbp->pmb->mb_bcs;
-  auto &size = pmbp->pmb->mb_size;
   bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
   bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
 
@@ -438,10 +457,6 @@ void UserZBoundaryConditions(Mesh *pm) {
   int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
   int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
   int nmb1 = pmbp->nmb_thispack - 1;
-  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
-  const int nmji = nmb*nx2*nx1;
-  const int nkji = nx3*nx2*nx1;
-  const int nji  = nx2*nx1;
 
   Real min_dens = std::numeric_limits<Real>::max();
   Real max_temp = std::numeric_limits<Real>::min();
@@ -727,6 +742,8 @@ void UserTimeStep(Mesh *pm){
   Real beta_hi = ptrml->beta_hi;
   Real heat_coefficient = ptrml->heat_coefficient;
   Real alpha_heat = ptrml->alpha_heat;
+  Real dt_cutoff = ptrml->dt_cutoff;
+  Real cfl_cool = ptrml->cfl_cool;
 
   // find smallest (e/cooling_rate) in each cell
   Kokkos::parallel_reduce("srcterms_cooling_newdt",
@@ -766,8 +783,9 @@ void UserTimeStep(Mesh *pm){
 
       cooling_heating=FLT_MIN+Edot_cool-Edot_heat;
     }
-
-    min_dt = fmin((eint/fabs(cooling_heating)), min_dt);
+    Real dt_cool = cfl_cool * (eint/fabs(cooling_heating));
+    dt_cool = fmax(dt_cool,dt_cutoff);
+    min_dt = fmin(min_dt,dt_cool);
   }, Kokkos::Min<Real>(dtnew_loc));
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &dtnew_loc, 1, MPI_ATHENA_REAL, MPI_MIN, MPI_COMM_WORLD);
@@ -965,7 +983,7 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 
 // ----------------------------------------------------------------------------------------
 // ! \fn void SourceTerms::AdjustTempTFloor()
-// ! \brief Set temperature to the average of temperature in neighbouting cells
+// ! \brief Set temperature to the average of temperature in neighbouring cells
 // ! whenever temperature drops below the floor value.
 // NOTE source terms must all be computed using primitive (w0) and NOT conserved (u0) vars
 void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
@@ -1326,10 +1344,6 @@ void Diagnostic(Mesh *pm) {
 
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
-  Real T_cold_lo = ptrml->T_cold_lo;
-  Real T_cold_hi = ptrml->T_cold_hi;
-  Real T_hot_lo  = ptrml->T_hot_lo;
-  Real T_hot_hi  = ptrml->T_hot_hi;
   Real velocity  = ptrml->velocity;
 
   // For calculating cooling rate
@@ -1460,7 +1474,11 @@ void Diagnostic(Mesh *pm) {
      Kokkos::Min<Real>(min_z_vely),
      Kokkos::Max<Real>(max_z_vely));
   Real dt_hyd  = (is_mhd) ? pmbp->pmhd->dtnew        : pmbp->phydro->dtnew;
-  Real dt_cond = (is_mhd) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
+  auto *pcond = (is_mhd) ? pmbp->pmhd->pcond : pmbp->phydro->pcond;
+  Real dt_cond = FLT_MAX;
+  if (pcond != nullptr) {
+    Real dt_cond = (is_mhd) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
+  }
   Real dt_src  = (is_mhd) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
   Real dt_user  = pmbp->pmesh->pgen->dtnew;
 #if MPI_PARALLEL_ENABLED
@@ -1538,8 +1556,14 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int &nscalars = (is_mhd) ?
                   pmbp->pmhd->nscalars : pmbp->phydro->nscalars;
   int &nfluid = (is_mhd) ? pmbp->pmhd->nmhd : pmbp->phydro->nhydro;
-  int nuser = 17;
-  if (nscalars>0) nuser = 19;
+  int nsum = 30;
+  // Store nsum0 in the first array and rest in the second array
+  int nsum0 = 18; 
+  if (nscalars>0) nsum = nsum+2;
+  int nsum1 = nsum-nsum0;
+  int nother_hist = 7; // history variables that are not global sums
+  int nuser = nsum+nother_hist;
+  int nuser1 = nsum1+nother_hist; // nother_hist are stored in the second array
   pdata->nhist = nuser;
     // std::cout << "nhist = " << pdata->nhist << std::endl;
   if (pdata->nhist > NHISTORY_VARIABLES) {
@@ -1548,27 +1572,48 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
               << " NHISTORY_VARIABLES" << std::endl;
     exit(EXIT_FAILURE);
   }
-  pdata->label[0] = "Mflx_top ";
-  pdata->label[1] = "Eflx_top ";
-  pdata->label[2] = "Mflx_bot ";
-  pdata->label[3] = "Vysq_peak ";
-  pdata->label[4] = "Vol_peak ";
-  pdata->label[5] = "Zavg_peak ";
-  pdata->label[6] = "Vysq_cold ";
-  pdata->label[7] = "Vol_cold ";
-  pdata->label[8] = "Vysq_hot ";
-  pdata->label[9] = "Vol_hot ";
-  pdata->label[10] = "tot_cool_rate ";
-  pdata->label[11] = "zmin_shear ";
-  pdata->label[12] = "zmax_shear ";
-  pdata->label[13] = "zmin_peak ";
-  pdata->label[14] = "zmax_peak ";
-  pdata->label[15] = "zmin_vy ";
-  pdata->label[16] = "zmax_vy ";
-  if (nuser>0){
-    pdata->label[17] = "scalar_xmom ";
-    pdata->label[18] = "scalar_xener ";
+  int nhi=0;
+  pdata->label[nhi++] = "Mflx_top "; // 0
+  pdata->label[nhi++] = "Eflx_top ";
+  pdata->label[nhi++] = "Mflx_bot ";
+  pdata->label[nhi++] = "vysq_pk ";
+  pdata->label[nhi++] = "V_pk ";
+  pdata->label[nhi++] = "Zavg_pk "; // 5
+  pdata->label[nhi++] = "vysq_c ";
+  pdata->label[nhi++] = "momx_c ";
+  pdata->label[nhi++] = "kex_c ";
+  pdata->label[nhi++] = "V_c ";
+  pdata->label[nhi++] = "vysq_ci "; // 10
+  pdata->label[nhi++] = "V_ci ";
+  pdata->label[nhi++] = "vysq_h ";
+  pdata->label[nhi++] = "momx_h ";
+  pdata->label[nhi++] = "kex_h ";
+  pdata->label[nhi++] = "V_h "; // 15
+  pdata->label[nhi++] = "vysq_hi ";
+  pdata->label[nhi++] = "V_hi ";
+  pdata->label[nhi++] = "area1 ";
+  pdata->label[nhi++] = "area2 ";
+  pdata->label[nhi++] = "area4 "; // 20
+  pdata->label[nhi++] = "vd_pk ";
+  pdata->label[nhi++] = "vd_pk_dx ";
+  pdata->label[nhi++] = "ell_T_pk ";
+  pdata->label[nhi++] = "vd_ci ";
+  pdata->label[nhi++] = "vd_ci_dx "; // 25
+  pdata->label[nhi++] = "ell_T_ci ";
+  pdata->label[nhi++] = "vd_hi ";
+  pdata->label[nhi++] = "vd_hi_dx ";
+  pdata->label[nhi++] = "ell_T_hi "; // 29
+  if (nscalars>0){
+    pdata->label[nhi++] = "scalar_xmom ";
+    pdata->label[nhi++] = "scalar_xener ";
   }
+  pdata->label[nhi++] = "tot_cool_rate ";
+  pdata->label[nhi++] = "zmin_shear ";
+  pdata->label[nhi++] = "zmax_shear ";
+  pdata->label[nhi++] = "zmin_peak ";
+  pdata->label[nhi++] = "zmax_peak ";
+  pdata->label[nhi++] = "zmin_vy ";
+  pdata->label[nhi++] = "zmax_vy ";
 
   EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
@@ -1596,12 +1641,11 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   Real lxmax3 = pm->mesh_size.x3max;
   Real lxmin3 = pm->mesh_size.x3min;
 
+  Real T_peak = ptrml->T_peak;
   Real T_peak_lo = ptrml->T_peak_lo;
   Real T_peak_hi = ptrml->T_peak_hi;
-  Real T_cold_lo = ptrml->T_cold_lo;
   Real T_cold_hi = ptrml->T_cold_hi;
   Real T_hot_lo  = ptrml->T_hot_lo;
-  Real T_hot_hi  = ptrml->T_hot_hi;
   Real velocity  = ptrml->velocity;
 
   Real min_z_peak = 10.0;
@@ -1618,15 +1662,16 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
-  array_sum::GlobalSum sum_this_mb;
+  array_sum::GlobalSum sum_this_mb0, sum_this_mb1;
   // store data into hdata array
   for (int n=0; n<NREDUCTION_VARIABLES; ++n) {
-    sum_this_mb.the_array[n] = 0.0;
+    sum_this_mb0.the_array[n] = 0.0;
+    sum_this_mb1.the_array[n] = 0.0;
   }
 
 
   Kokkos::parallel_reduce("UserHistSums",Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum,
+  KOKKOS_LAMBDA(const int &idx, array_sum::GlobalSum &mb_sum0, array_sum::GlobalSum &mb_sum1,
   Real &min_z_peak_, Real &max_z_peak_, Real &min_z_shear_, Real &max_z_shear_,
   Real &min_z_vely_, Real &max_z_vely_) {
     // compute n,k,j,i indices of thread
@@ -1671,46 +1716,149 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     }
 
 
-    array_sum::GlobalSum hvars;
+    array_sum::GlobalSum hvars0, hvars1;
+    // Let's put first 18 variables in hvars0 and the rest in hvars1
     if (fabs(x3v-lxmax3) < dz) {
-      hvars.the_array[0] = dens*dA*velz; // top mass flux
-      hvars.the_array[1] = (etot+work)*dA*velz; // top energy flux
+      hvars0.the_array[0] = dens*dA*velz; // top mass flux
+      hvars0.the_array[1] = (etot+work)*dA*velz; // top energy flux
     }
     else if (fabs(x3v-lxmin3) < dz) {
-      hvars.the_array[2] = dens*dA*velz;
+      hvars0.the_array[2] = dens*dA*velz; // mass flux bottom
     }
     if ((temp<T_peak_hi) && (temp>T_peak_lo)){
-      hvars.the_array[3] = SQR(vely)*vol; // rms y velocity near T_peak
-      hvars.the_array[4] = vol; // volume near T_peak
-      hvars.the_array[5] = x3v*vol;// average height of gas near T_peak
+      hvars0.the_array[3] = SQR(vely)*vol; // rms y velocity near T_peak
+      hvars0.the_array[4] = vol; // volume near T_peak
+      hvars0.the_array[5] = x3v*vol;// average height of gas near T_peak
       min_z_peak_ = fmin(x3v,min_z_peak_);
       max_z_peak_ = fmax(x3v,max_z_peak_);
     }
 
-    if ((temp<T_cold_hi) && (temp>T_cold_lo)){
-      hvars.the_array[6] = SQR(vely)*vol; // rms y velocity just above T_cold
-      hvars.the_array[7] = vol; // volume near T_cold
+    if ((temp<T_cold_hi)){
+      hvars0.the_array[6] = SQR(vely)*vol; // rms y velocity in T_cold gas
+      hvars0.the_array[7] = dens*velx*vol; // x-momentum in T_cold gas
+      hvars0.the_array[8] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_cold gas
+      hvars0.the_array[9] = vol; // volume of T_cold gas
     }
 
-    if ((temp<T_hot_hi) && (temp>T_hot_lo)){
-      hvars.the_array[8] = SQR(vely)*vol; // rms y velocity just above T_hot
-      hvars.the_array[9] = vol; // volume near T_hot
+    if ((temp>T_cold_hi) && (temp<T_peak_lo)) {
+      hvars0.the_array[10] = SQR(vely)*vol; // rms y velocity just above T_cold
+      hvars0.the_array[11] = vol; // volume just above T_cold
+    }
+
+    if ((temp>T_hot_lo)){
+      hvars0.the_array[12] = SQR(vely)*vol; // rms y velocity in T_hot gas
+      hvars0.the_array[13] = dens*velx*vol; // x-momentum in T_hot gas
+      hvars0.the_array[14] = 0.5*dens*SQR(velx)*vol; // x-kinetic energy in T_hot gas
+      hvars0.the_array[15] = vol; // volume in T_hot gas
+    }
+
+    if ((temp<T_hot_lo) && (temp>T_peak_hi)){
+      hvars0.the_array[16] = SQR(vely)*vol; // rms y velocity below T_hot
+      hvars0.the_array[17] = vol; // volume below T_hot
+    }
+    
+    // Get the area contributed by the surface above and to the right
+    // of the current cell
+    // Initialize Cube to store relative data
+    Real v0,v1,v2,v3,v4,v5,v6,v7;
+    Real iso = log10(T_peak);
+    int ns = 0;
+    for (int s = 1; s<8; s*=2) {
+      if (use_e) {
+        v0 = log10(gm1*w0(m,IEN,k  ,j  ,i  )/w0(m,IDN,k  ,j  ,i  )) - iso;
+        v1 = log10(gm1*w0(m,IEN,k  ,j  ,i+s)/w0(m,IDN,k  ,j  ,i+s)) - iso;
+        v2 = log10(gm1*w0(m,IEN,k  ,j+s,i+s)/w0(m,IDN,k  ,j+s,i+s)) - iso;
+        v3 = log10(gm1*w0(m,IEN,k  ,j+s,i  )/w0(m,IDN,k  ,j+s,i  )) - iso;
+        v4 = log10(gm1*w0(m,IEN,k+s,j  ,i  )/w0(m,IDN,k+s,j  ,i  )) - iso;
+        v5 = log10(gm1*w0(m,IEN,k+s,j  ,i+s)/w0(m,IDN,k+s,j  ,i+s)) - iso;
+        v6 = log10(gm1*w0(m,IEN,k+s,j+s,i+s)/w0(m,IDN,k+s,j+s,i+s)) - iso;
+        v7 = log10(gm1*w0(m,IEN,k+s,j+s,i  )/w0(m,IDN,k+s,j+s,i  )) - iso;
+      } else {
+        v0 = log10(w0(m,ITM,k  ,j  ,i  )) - iso;
+        v1 = log10(w0(m,ITM,k  ,j  ,i+s)) - iso;
+        v2 = log10(w0(m,ITM,k  ,j+s,i+s)) - iso;
+        v3 = log10(w0(m,ITM,k  ,j+s,i  )) - iso;
+        v4 = log10(w0(m,ITM,k+s,j  ,i  )) - iso;
+        v5 = log10(w0(m,ITM,k+s,j  ,i+s)) - iso;
+        v6 = log10(w0(m,ITM,k+s,j+s,i+s)) - iso;
+        v7 = log10(w0(m,ITM,k+s,j+s,i  )) - iso;
+      }
+      Cube c = Cube(v0, v1, v2, v3, v4, v5, v6, v7);
+      hvars1.the_array[ns] = process_cube(c)*dA;
+      ns++;
+    }
+    // get small scale diffusion velocity for gas selected to
+    // be the peak cooling region
+    if ((temp<T_hot_lo) && (temp>T_cold_hi)){
+      // get local temperature gradient
+      Real gradTx = 0.0;
+      Real gradTy = 0.0;
+      Real gradTz = 0.0;
+      if (use_e) {
+        gradTx = gm1*(w0(m,IEN,k,j,i+1)/w0(m,IDN,k,j,i+1)-w0(m,IEN,k,j,i-1)/w0(m,IDN,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        gradTy = gm1*(w0(m,IEN,k,j+1,i)/w0(m,IDN,k,j+1,i)-w0(m,IEN,k,j-1,i)/w0(m,IDN,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        gradTz = gm1*(w0(m,IEN,k+1,j,i)/w0(m,IDN,k+1,j,i)-w0(m,IEN,k-1,j,i)/w0(m,IDN,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      } else {
+        gradTx = (w0(m,ITM,k,j,i+1)-w0(m,ITM,k,j,i-1))/(2.0*size.d_view(m).dx1);
+        gradTy = (w0(m,ITM,k,j+1,i)-w0(m,ITM,k,j-1,i))/(2.0*size.d_view(m).dx2);
+        gradTz = (w0(m,ITM,k+1,j,i)-w0(m,ITM,k-1,j,i))/(2.0*size.d_view(m).dx3);
+      }
+      Real gradT = sqrt(SQR(gradTx)+SQR(gradTy)+SQR(gradTz));
+      // define temperature scale height
+      Real ell_T = w0(m,ITM,k,j,i)/gradT;
+      // get normal vector defined by temperature gradient
+      Real nx = gradTx/gradT;
+      Real ny = gradTy/gradT;
+      Real nz = gradTz/gradT;
+
+      // get velocity components in direction of temperature gradient
+      // defined in the local region
+      Real vin_km1 = w0(m,IVX,k-1,j,i)*nx + w0(m,IVY,k-1,j,i)*ny + w0(m,IVZ,k-1,j,i)*nz;
+      Real vin_kp1 = w0(m,IVX,k+1,j,i)*nx + w0(m,IVY,k+1,j,i)*ny + w0(m,IVZ,k+1,j,i)*nz;
+      Real vin_jm1 = w0(m,IVX,k,j-1,i)*nx + w0(m,IVY,k,j-1,i)*ny + w0(m,IVZ,k,j-1,i)*nz;
+      Real vin_jp1 = w0(m,IVX,k,j+1,i)*nx + w0(m,IVY,k,j+1,i)*ny + w0(m,IVZ,k,j+1,i)*nz;
+      Real vin_im1 = w0(m,IVX,k,j,i-1)*nx + w0(m,IVY,k,j,i-1)*ny + w0(m,IVZ,k,j,i-1)*nz;
+      Real vin_ip1 = w0(m,IVX,k,j,i+1)*nx + w0(m,IVY,k,j,i+1)*ny + w0(m,IVZ,k,j,i+1)*nz;
+
+      Real vin_gradx = (vin_ip1-vin_im1)/(2.0*size.d_view(m).dx1);
+      Real vin_grady = (vin_jp1-vin_jm1)/(2.0*size.d_view(m).dx2);
+      Real vin_gradz = (vin_kp1-vin_km1)/(2.0*size.d_view(m).dx3);
+      Real vin = -1*ell_T*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
+      Real vin_dx = -2*size.d_view(m).dx1*(vin_gradx*nx + vin_grady*ny + vin_gradz*nz);
+      if ((temp<T_peak_hi) && (temp>T_peak_lo)){
+        hvars1.the_array[3] = vin*vol; // the small scale diffusive velocity near the cooling surface
+        hvars1.the_array[4] = vin_dx*vol; // different measurement of vdiff
+        hvars1.the_array[5] = ell_T*vol; // the temperature scale height near the cooling surface
+      } else if (temp < T_peak_lo) {
+        hvars1.the_array[6] = vin*vol; // vdiff in slightly colder gas
+        hvars1.the_array[7] = vin_dx*vol; // vdiff in slightly colder gas
+        hvars1.the_array[8] = ell_T*vol; // ell_T in slightly colder gas
+      } else {
+        hvars1.the_array[9] = vin*vol; // vdiff in slightly hotter gas
+        hvars1.the_array[10] = vin_dx*vol; // vdiff in slightly hotter gas
+        hvars1.the_array[11] = ell_T*vol; // ell_T in slightly hotter gas
+      }
     }
 
     if (nscalars > 0){
-      hvars.the_array[17] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
-      hvars.the_array[18] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
+      hvars1.the_array[12] = scalar_mass_fraction * dens * velx * vol; // scalar weighted x-momentum
+      hvars1.the_array[13] = scalar_mass_fraction * 0.5 * dens * SQR(velx)*vol; // scalar weighted x-kin energy
     }
-    // fill rest of the_array with zeros
-    for (int n=10; n<17; ++n) {
-      hvars.the_array[n] = 0.0;
+    // fill min/max and cooling parts of the_array with zeros
+    for (int n=nsum1; n<nsum1+nother_hist; ++n) {
+      hvars1.the_array[n] = 0.0;
     }
-    for (int n=nuser; n<NREDUCTION_VARIABLES; ++n) {
-      hvars.the_array[n] = 0.0;
+    // fill redundant variables with 0
+    for (int n=nsum0; n<NREDUCTION_VARIABLES; ++n) {
+      hvars0.the_array[n] = 0.0;
+    }
+    for (int n=nuser1; n<NREDUCTION_VARIABLES; ++n) {
+      hvars1.the_array[n] = 0.0;
     }
 
     // sum into parallel reduce
-    mb_sum += hvars;
+    mb_sum0 += hvars0;
+    mb_sum1 += hvars1;
 
     if (velx > -0.45 * velocity) {
       min_z_shear_ = fmin(x3v,min_z_shear_); // minimum height of gas with v_x > -0.45 velocity
@@ -1724,7 +1872,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
       min_z_vely_ = fmin(x3v, min_z_vely_);
       max_z_vely_ = fmax(x3v, max_z_vely_);
     }
-  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb),
+  }, Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb0),
+     Kokkos::Sum<array_sum::GlobalSum>(sum_this_mb1),
      Kokkos::Min<Real>(min_z_peak),
      Kokkos::Max<Real>(max_z_peak),
      Kokkos::Min<Real>(min_z_shear),
@@ -1749,8 +1898,8 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 #endif
 
   // store data into hdata array
-  for (int n=0; n<10; ++n) {
-    pdata->hdata[n] = sum_this_mb.the_array[n];
+  for (int n=0; n<nsum; ++n) {
+    pdata->hdata[n] = (n < nsum0) ? sum_this_mb0.the_array[n] : sum_this_mb1.the_array[n-nsum0];
   }
   // The history variables added undergo an MPI_Reduce before writing the output.
   // Since we have already reduced the following variables, we shall only store them in the master processor.
@@ -1758,22 +1907,18 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   // we store their values in the master processer, since the current history function can only perform
   // a global sum
   if (global_variable::my_rank == 0){
-    pdata->hdata[10] = ptrml->tot_coolrate;
-    pdata->hdata[11] = min_z_peak;
-    pdata->hdata[12] = max_z_peak;
-    pdata->hdata[13] = min_z_shear;
-    pdata->hdata[14] = max_z_shear;
-    pdata->hdata[15] = min_z_vely;
-    pdata->hdata[16] = max_z_vely;
+    pdata->hdata[nsum  ] = ptrml->tot_coolrate;
+    pdata->hdata[nsum+1] = min_z_shear;
+    pdata->hdata[nsum+2] = max_z_shear;
+    pdata->hdata[nsum+3] = min_z_peak;
+    pdata->hdata[nsum+4] = max_z_peak;
+    pdata->hdata[nsum+5] = min_z_vely;
+    pdata->hdata[nsum+6] = max_z_vely;
   }
   else{
-    for(int n=10; n<17; ++n){
+    for(int n=nsum; n<nsum+nother_hist; ++n){
       pdata->hdata[n] = 0.0;
     }
-  }
-  if (nscalars > 0){
-    pdata->hdata[17] = sum_this_mb.the_array[17];
-    pdata->hdata[18] = sum_this_mb.the_array[18];
   }
   return;
 }

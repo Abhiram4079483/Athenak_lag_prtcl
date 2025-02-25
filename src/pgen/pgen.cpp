@@ -21,6 +21,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "coordinates/adm.hpp"
+#include "z4c/compact_object_tracker.hpp"
 #include "z4c/z4c.hpp"
 #include "radiation/radiation.hpp"
 #include "srcterms/turb_driver.hpp"
@@ -80,6 +81,8 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
     Z4cLinearWave(pin, false);
   } else if (pgen_fun_name.compare("spherical_collapse") == 0) {
     SphericalCollapse(pin, false);
+  } else if (pgen_fun_name.compare("diffusion") == 0) {
+    Diffusion(pin, false);
   // else, name not set on command line or input file, print warning and quit
   } else {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
@@ -168,7 +171,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   z4c::Z4c* pz4c = pm->pmb_pack->pz4c;
   radiation::Radiation* prad=pm->pmb_pack->prad;
   TurbulenceDriver* pturb=pm->pmb_pack->pturb;
-  int nrad = 0, nhydro = 0, nmhd = 0, nforce = 3, nadm = 0, nz4c = 0;
+  int nrad = 0, nhydro = 0, nmhd = 0, nadm = 0, nz4c = 0;
   if (phydro != nullptr) {
     nhydro = phydro->nhydro + phydro->nscalars;
   }
@@ -183,6 +186,40 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   } else if (padm != nullptr) {
     nadm = padm->nadm;
   }
+
+  // root process reads z4c last_output_time and tracker data
+  if (pz4c != nullptr) {
+    Real last_output_time;
+    if (global_variable::my_rank == 0) {
+      if (resfile.Read_Reals(&last_output_time, 1) != 1) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "z4c::last_output_time data size read from restart "
+                  << "file is incorrect, restart file is broken." << std::endl;
+        exit(EXIT_FAILURE);
+      }
+    }
+#if MPI_PARALLEL_ENABLED
+    MPI_Bcast(&last_output_time, sizeof(Real), MPI_CHAR, 0, MPI_COMM_WORLD);
+#endif
+    pz4c->last_output_time = last_output_time;
+
+    for (auto &pt : pz4c->ptracker) {
+      Real pos[3];
+      if (global_variable::my_rank == 0) {
+        if (resfile.Read_Reals(&pos[0], 3) != 3) {
+          std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                    << std::endl << "compact object tracker data size read from restart "
+                    << "file is incorrect, restart file is broken." << std::endl;
+          exit(EXIT_FAILURE);
+        }
+      }
+#if MPI_PARALLEL_ENABLED
+      MPI_Bcast(&pos[0], 3*sizeof(Real), MPI_CHAR, 0, MPI_COMM_WORLD);
+#endif
+      pt->SetPos(&pos[0]);
+    }
+  }
+
 
   // root process reads size of CC and FC data arrays from restart file
   IOWrapperSizeT variablesize = sizeof(IOWrapperSizeT);
@@ -199,31 +236,10 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   // then broadcast the datasize information
   MPI_Bcast(variabledata, variablesize, MPI_CHAR, 0, MPI_COMM_WORLD);
 #endif
-
   IOWrapperSizeT data_size;
   std::memcpy(&data_size, &(variabledata[0]), sizeof(IOWrapperSizeT));
+
   // calculate total number of CC variables
-
-//   if (pturb != nullptr) {
-//     // root process reads size the random seed
-//     char *rng_data = new char[sizeof(RNG_State)];
-
-//     if (global_variable::my_rank == 0) { // the master process reads the variables data
-//       if (resfile.Read_bytes(rng_data, 1, sizeof(RNG_State)) != sizeof(RNG_State)) {
-//         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-//                   << std::endl << "RNG data size read from restart file is incorrect, "
-//                   << "restart file is broken." << std::endl;
-//         exit(EXIT_FAILURE);
-//       }
-//     }
-
-// #if MPI_PARALLEL_ENABLED
-//     // then broadcast the RNG information
-//     MPI_Bcast(rng_data, sizeof(RNG_State), MPI_CHAR, 0, MPI_COMM_WORLD);
-// #endif
-//     std::memcpy(&(pturb->rstate), &(rng_data[0]), sizeof(RNG_State));
-//   }
-
   IOWrapperSizeT headeroffset;
   // master process gets file offset
   if (global_variable::my_rank == 0) {
@@ -247,9 +263,6 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   if (prad != nullptr) {
     data_size_ += nout1*nout2*nout3*nrad*sizeof(Real);   // rad i0
   }
-  // if (pturb != nullptr) {
-  //   data_size_ += nout1*nout2*nout3*nforce*sizeof(Real); // forcing
-  // }
   if (pz4c != nullptr) {
     data_size_ += nout1*nout2*nout3*nz4c*sizeof(Real);   // z4c u0
   } else if (padm != nullptr) {
@@ -488,44 +501,6 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     myoffset = offset_myrank;
   }
 
-  // if (pturb != nullptr) {
-  //   Kokkos::realloc(ccin, nmb, nforce, nout3, nout2, nout1);
-  //   for (int m=0;  m<noutmbs_max; ++m) {
-  //     // every rank has a MB to read, so read collectively
-  //     if (m < noutmbs_min) {
-  //       // get ptr to cell-centered MeshBlock data
-  //       auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
-  //                                    Kokkos::ALL);
-  //       int mbcnt = mbptr.size();
-  //       if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset) != mbcnt) {
-  //         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-  //                   << std::endl << "CC turb data not read correctly from rst file, "
-  //                   << "restart file is broken." << std::endl;
-  //         exit(EXIT_FAILURE);
-  //       }
-  //       myoffset += data_size;
-
-  //     // some ranks are finished writing, so use non-collective write
-  //     } else if (m < pm->nmb_thisrank) {
-  //       // get ptr to MeshBlock data
-  //       auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
-  //                                    Kokkos::ALL);
-  //       int mbcnt = mbptr.size();
-  //       if (resfile.Read_Reals_at(mbptr.data(), mbcnt, myoffset) != mbcnt) {
-  //         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-  //                   << std::endl << "CC turb data not read correctly from rst file, "
-  //                   << "restart file is broken." << std::endl;
-  //         exit(EXIT_FAILURE);
-  //       }
-  //       myoffset += data_size;
-  //     }
-  //   }
-  //   Kokkos::deep_copy(Kokkos::subview(pturb->force, std::make_pair(0,nmb), Kokkos::ALL,
-  //                     Kokkos::ALL, Kokkos::ALL, Kokkos::ALL), ccin);
-  //   offset_myrank += nout1*nout2*nout3*nforce*sizeof(Real); // forcing
-  //   myoffset = offset_myrank;
-  // }
-
   if (pz4c != nullptr) {
     Kokkos::realloc(ccin, nmb, nz4c, nout3, nout2, nout1);
     for (int m=0;  m<noutmbs_max; ++m) {
@@ -635,6 +610,8 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     Z4cLinearWave(pin, true);
   } else if (pgen_fun_name.compare("spherical_collapse") == 0) {
     SphericalCollapse(pin, true);
+  } else if (pgen_fun_name.compare("diffusion") == 0) {
+    Diffusion(pin, true);
   } else {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
         << "Problem generator name could not be found in <problem> block in input file"

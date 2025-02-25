@@ -56,6 +56,7 @@ add_executable(
 
         geodesic-grid/geodesic_grid.cpp
         geodesic-grid/spherical_grid.cpp
+	geodesic-grid/gauss_legendre.cpp
 
         hydro/hydro.cpp
         hydro/hydro_fluxes.cpp
@@ -105,7 +106,9 @@ add_executable(
 
         pgen/pgen.cpp
         pgen/tests/advection.cpp
+        pgen/tests/collapse.cpp
         pgen/tests/cpaw.cpp
+        pgen/tests/diffusion.cpp
         pgen/tests/gr_bondi.cpp
         pgen/tests/gr_monopole.cpp
         pgen/tests/linear_wave.cpp
@@ -116,7 +119,6 @@ add_executable(
         pgen/tests/rad_hohlraum.cpp
         pgen/tests/rad_linear_wave.cpp
         pgen/tests/z4c_linear_wave.cpp
-        pgen/tests/collapse.cpp
 
         radiation/radiation.cpp
         radiation/radiation_fluxes.cpp
@@ -146,7 +148,10 @@ add_executable(
         utils/show_config.cpp
         utils/lagrange_interpolator.cpp
         utils/tr_table.cpp
+        utils/cart_grid.cpp
 
+        z4c/compact_object_tracker.cpp
+        z4c/horizon_dump.cpp
         z4c/tmunu.cpp
         z4c/z4c.cpp
         z4c/z4c_adm.cpp
@@ -158,8 +163,8 @@ add_executable(
         z4c/z4c_Sbc.cpp
         z4c/z4c_calculate_weyl_scalars.cpp
         z4c/z4c_wave_extr.cpp
-        z4c/z4c_puncture_tracker.cpp
         z4c/z4c_amr.cpp
+        z4c/cce/cce.cpp
 )
 
 # custom problem generator to be included in compile

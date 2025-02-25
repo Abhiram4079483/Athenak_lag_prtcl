@@ -41,6 +41,8 @@ struct IonNeutralTaskIDs {
   TaskID n_sendu;
   TaskID n_recvu;
   TaskID efld;
+  TaskID sende;
+  TaskID recve;
   TaskID ct;
   TaskID restb;
   TaskID sendb;
@@ -55,6 +57,8 @@ struct IonNeutralTaskIDs {
   TaskID n_newdt;
   TaskID i_clear;
   TaskID n_clear;
+  TaskID i_srctrms;
+  TaskID n_srctrms;
 };
 
 namespace ion_neutral {
