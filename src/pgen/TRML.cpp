@@ -408,7 +408,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         if(B_dens_ratio){
           Real B_sq = SQR(bcc0_(m,IBX,k,j,i)) + SQR(bcc0_(m,IBY,k,j,i)) + SQR(bcc0_(m,IBZ,k,j,i));
           Real pgas = fmax(w0(m,IEN,k,j,i)*gm1-0.5*B_sq, pfloor);
-          w0(m,IEN,k,j,i) = gm1 * pgas;
+          w0(m,IEN,k,j,i) = pgas/gm1;
         }
       });
       // Convert primitives to conserved
