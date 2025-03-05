@@ -46,7 +46,7 @@ struct pgen_trml {
   // Global variables
   Real gamma_adi, dfloor, pfloor;
   Real rho_0, pgas_0;
-  Real density_contrast, velocity, t_shear;
+  Real contrast, velocity, t_shear;
   Real xi, t_cool_start;
   Real ztop, zbot;
   Real T_cold, T_hot, T_peak, T_cutoff, T_floor, epsilon_T;
@@ -103,6 +103,19 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
                    const DvceArray5D<Real> &w0, const EOS_Data &eos_data);
 void TRMLFinalWork(ParameterInput *pin, Mesh *pm);
+// Calculate density equation value
+KOKKOS_INLINE_FUNCTION
+Real density_equation(Real rho, Real rho_hot, Real beta_hot, Real contrast);
+// Calculate derivative of density equation
+KOKKOS_INLINE_FUNCTION
+Real density_equation_derivative(Real rho, Real rho_hot, Real beta_hot, Real contrast);
+KOKKOS_INLINE_FUNCTION
+// Newton-Raphson solver for density equation
+Real newton_density_solver(Real rho_guess, const Real rho_hot, const Real beta_hot, const Real contrast, 
+  Real tol, int max_iter);
+KOKKOS_INLINE_FUNCTION 
+Real solve_density_profile_NR(const Real z, const Real rho_hot, const Real beta_hot,
+  const Real contrast);
 } // namespace
 
 //----------------------------------------------------------------------------------------
@@ -141,8 +154,14 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->rho_0             = rho_0;
   Real pgas_0              = pin->GetReal("problem", "pgas_0");
   ptrml->pgas_0            = pgas_0;
-  Real density_contrast    = pin->GetReal("problem", "density_contrast");
-  ptrml->density_contrast  = density_contrast;
+  // In MHD case with scaled B-field, temperature and density contrast are different.
+  // In this notation, we use contrast to denote the temperature contrast 
+  // and calculate the density contrast from the temperature contrast 
+  // by equating the total (magnetic+thermal) pressure in the initial state.
+  Real contrast            = pin->DoesParameterExist("problem", "density_contrast") ?
+                             pin->GetReal("problem", "density_contrast") : 
+                             pin->GetReal("problem", "contrast");
+  ptrml->contrast          = contrast; 
   Real velocity            = pin->GetReal("problem", "velocity");
   ptrml->velocity          = velocity;
   ptrml->t_shear           = 1.0/velocity;
@@ -151,7 +170,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->t_cool_start      = pin->GetOrAddReal("problem", "t_cool_start", 0.0);
   ptrml->dt_cutoff         = pin->GetOrAddReal("problem", "dt_cutoff", 3.0e-5);
   ptrml->cfl_cool          = pin->GetOrAddReal("problem", "cfl_cool", 0.1);
-  Real T_cold              = pgas_0/rho_0 / density_contrast;
+  Real T_cold              = pgas_0/rho_0 / contrast;
   ptrml->T_cold            = T_cold;
   Real T_hot               = pgas_0/rho_0;
   ptrml->T_hot             = T_hot;
@@ -161,18 +180,18 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->adjust_temp_floor = pin->GetOrAddBoolean("problem", "adjust_temp_floor", false);
   ptrml->T_floor           = T_cold * pin->GetOrAddReal("problem", "T_floor", 0.1);
 
-  ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(density_contrast)/20.);
-  ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(density_contrast)/20.);
-  ptrml->T_cold_hi         = pow(10., std::log10(T_cold) + 2 * std::log10(density_contrast)/20.);
-  ptrml->T_hot_lo          = pow(10., std::log10(T_hot) - 2 * std::log10(density_contrast)/20.);
+  ptrml->T_peak_lo         = pow(10., std::log10(T_peak) - std::log10(contrast)/20.);
+  ptrml->T_peak_hi         = pow(10., std::log10(T_peak) + std::log10(contrast)/20.);
+  ptrml->T_cold_hi         = pow(10., std::log10(T_cold) + 2 * std::log10(contrast)/20.);
+  ptrml->T_hot_lo          = pow(10., std::log10(T_hot) - 2 * std::log10(contrast)/20.);
 
   Real beta_lo            = pin->GetReal("problem", "beta_lo");
   ptrml->beta_lo           = beta_lo;
   Real beta_hi            = pin->GetReal("problem", "beta_hi");
   ptrml->beta_hi           = beta_hi;
   ptrml->xi                = pin->GetReal("problem", "xi");
-  ptrml->alpha_heat        = (beta_lo-beta_hi) * (std::log(T_cold/T_peak) / std::log(density_contrast)) - beta_hi;
-  ptrml->heat_coefficient  = pow(T_cold/T_peak, (beta_hi-beta_lo) * (std::log(T_cold/T_peak) / std::log(density_contrast) + 1));
+  ptrml->alpha_heat        = (beta_lo-beta_hi) * (std::log(T_cold/T_peak) / std::log(contrast)) - beta_hi;
+  ptrml->heat_coefficient  = pow(T_cold/T_peak, (beta_hi-beta_lo) * (std::log(T_cold/T_peak) / std::log(contrast) + 1));
   ptrml->epsilon_T         = pin->GetOrAddReal("problem", "epsilon_T", 0.05);
 
   // get ztop and bottom
@@ -260,7 +279,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     std::cout << std::setprecision(16) << "t_shear = " << ptrml->t_shear << "\n";
     std::cout << std::setprecision(16) << "z_interface = " << ptrml->z_interface << "\n";
     std::cout << std::setprecision(16) << "smoothing_thickness = " << ptrml->smoothing_thickness << "\n";
-    std::cout << std::setprecision(16) << "density_contrast = " << density_contrast << "\n";
+    std::cout << std::setprecision(16) << "contrast = " << contrast << "\n";
     std::cout << std::setprecision(16) << "velocity = " << velocity << "\n";
     std::cout << std::setprecision(16) << "T_cutoff = " << ptrml->T_cutoff << "\n";
     std::cout << std::setprecision(16) << "T_peak_lo = " << ptrml->T_peak_lo << "\n";
@@ -309,7 +328,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int nx3 = indcs.nx3;
       Real x3v = CellCenterX(k-ks, nx3, x3min, x3max);
 
-      Real rho = rho_0 * (density_contrast + (1.0-density_contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
+      Real rho = rho_0 * (contrast + (1.0-contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
       Real velx = velocity * 0.5 * std::tanh((x3v-z_interface)/smoothing_thickness);
       w0(m,IDN,k,j,i) = rho;
       w0(m,IVX,k,j,i) = velx;
@@ -384,11 +403,6 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
           if(x3v > B_z_uppboundary) z_weight *= std::exp(-2.*(x3v-B_z_uppboundary)/B_z_thickness);
           if(x3v < B_z_lowboundary) z_weight *= std::exp(-2.*(B_z_lowboundary-x3v)/B_z_thickness);
         }
-        if(B_dens_ratio){
-          // Scale the magnetic field according to the compression ratio
-          Real dens_ratio = (density_contrast + (1.0-density_contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
-          z_weight *= pow(dens_ratio,2./3.);
-        }
         b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
         b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
         b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
@@ -397,19 +411,37 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
         if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
 
+        if(B_dens_ratio){
+          // Scale the magnetic field according to the compression ratio
+          Real temp_0 = pgas_0/rho_0;
+          Real ptot_0 = pgas_0*(1.0+1.0/plasma_beta);
+          Real contrast_z = (contrast + (1.0-contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
+          Real temp_z = temp_0/contrast_z;
+          Real rho_z = solve_density_profile_NR(x3v, rho_0, plasma_beta, contrast_z);
+          Real pgas_z = rho_z*temp_z;
+          Real pmag_z = fmax(ptot_0 - pgas_z, 0.0);
+          // Now update the density and pressure to be consistent with the magnetic field
+          w0(m,IDN,k,j,i) = rho_z;
+          if (eos.is_ideal) {
+            w0(m,IEN,k,j,i) = pgas_z/gm1;
+          }
+          Real sign_z = 1.0;
+          // flip the direction of the magnetic field at the interface for tanh profile
+          if(tanh_mag) sign_z = (x3v > z_interface) ? 1.0 : -1.0; 
+          b0_.x1f(m,k,j,i) = (B_direction == 0) ? sign_z*sqrt(2*pmag_z): 0.0;
+          b0_.x2f(m,k,j,i) = (B_direction == 1) ? sign_z*sqrt(2*pmag_z): 0.0;
+          b0_.x3f(m,k,j,i) = (B_direction == 2) ? sign_z*sqrt(2*pmag_z): 0.0;
+
+          if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sign_z*sqrt(2*pmag_z): 0.0;
+          if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sign_z*sqrt(2*pmag_z): 0.0;
+          if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sign_z*sqrt(2*pmag_z): 0.0;
+        }
       });
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
         bcc0_(m,IBX,k,j,i) = 0.5*(b0_.x1f(m,k,j,i) + b0_.x1f(m,k  ,j  ,i+1));
         bcc0_(m,IBY,k,j,i) = 0.5*(b0_.x2f(m,k,j,i) + b0_.x2f(m,k  ,j+1,i  ));
         bcc0_(m,IBZ,k,j,i) = 0.5*(b0_.x3f(m,k,j,i) + b0_.x3f(m,k+1,j  ,i  ));
-        // If the magnetic field is scaled according to the compression ratio,
-        // Adjust the thermal pressure such that the net pressure is conserved
-        if(B_dens_ratio){
-          Real B_sq = SQR(bcc0_(m,IBX,k,j,i)) + SQR(bcc0_(m,IBY,k,j,i)) + SQR(bcc0_(m,IBZ,k,j,i));
-          Real pgas = fmax(w0(m,IEN,k,j,i)*gm1-0.5*B_sq, pfloor);
-          w0(m,IEN,k,j,i) = pgas/gm1;
-        }
       });
       // Convert primitives to conserved
       pmbp->pmhd->peos->PrimToCons(w0, bcc0_, u0, 0, n1m1, 0, n2m1, 0, n3m1);
@@ -1928,7 +1960,53 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
 void TRMLFinalWork(ParameterInput *pin, Mesh *pm) {
   delete ptrml;
 }
+// Some utility functions for calculating the initial density profile in MHD problems
+// Calculate density equation value
+KOKKOS_INLINE_FUNCTION
+Real density_equation(Real rho, Real rho_hot, Real beta_hot, Real contrast) {
+  Real left_side = rho + (pow(rho, 4.0/3.0) * contrast)/(beta_hot * pow(rho_hot, 1.0/3.0));
+  Real right_side = (1.0 + 1.0/beta_hot) * rho_hot * contrast;
+  return left_side - right_side;
+}
 
+// Calculate derivative of density equation
+KOKKOS_INLINE_FUNCTION
+Real density_equation_derivative(Real rho, Real rho_hot, Real beta_hot, Real contrast) {
+  return 1.0 + (4.0/3.0) * pow(rho, 1.0/3.0) * contrast / (beta_hot * pow(rho_hot, 1.0/3.0));
+}
+
+KOKKOS_INLINE_FUNCTION
+// Newton-Raphson solver for density equation
+Real newton_density_solver(Real rho_guess, const Real rho_hot, const Real beta_hot, const Real contrast, 
+  Real tol=1e-8, int max_iter=100) {
+  Real rho = rho_guess;
+
+  for (int iter = 0; iter < max_iter; ++iter) {
+  // Function value
+  Real f = density_equation(rho, rho_hot, beta_hot, contrast);
+
+  // Derivative of function
+  Real df = density_equation_derivative(rho, rho_hot, beta_hot, contrast);
+
+  // Newton step
+  Real rho_new = rho - f/df;
+
+  // Check convergence
+  if (abs(rho_new - rho) < tol) {
+  return rho_new;
+  }
+
+  rho = rho_new;
+}
+
+return rho; // Return last value if max_iter reached
+}
+
+KOKKOS_INLINE_FUNCTION 
+Real solve_density_profile_NR(const Real z, const Real rho_hot, const Real beta_hot,
+  const Real contrast) {
+  return newton_density_solver(rho_hot, rho_hot, beta_hot, contrast);
+}
 
 } //namespace
 
