@@ -53,11 +53,11 @@ struct pgen_trml {
   Real T_peak_lo, T_peak_hi;
   Real T_hot_lo, T_cold_hi;
   Real beta_lo, beta_hi, alpha_heat, heat_coefficient;
+  Real alpha_magdens;  // power-law index for B-field scaling with density profile in cold gas
   Real dt_cutoff, cfl_cool;
   Real smoothing_thickness, z_interface;
   // Temperature limits for frame tracking
   Real T_ft_lo, T_ft_hi;
-
 
   // for refinement
   Real density_ratio_threshold;
@@ -105,17 +105,17 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void TRMLFinalWork(ParameterInput *pin, Mesh *pm);
 // Calculate density equation value
 KOKKOS_INLINE_FUNCTION
-Real density_equation(Real rho, Real rho_hot, Real beta_hot, Real contrast);
+Real density_equation(Real rho, Real rho_hot, Real beta_hot, Real contrast, Real alpha_magdens);
 // Calculate derivative of density equation
 KOKKOS_INLINE_FUNCTION
-Real density_equation_derivative(Real rho, Real rho_hot, Real beta_hot, Real contrast);
+Real density_equation_derivative(Real rho, Real rho_hot, Real beta_hot, Real contrast, Real alpha_magdens);
 KOKKOS_INLINE_FUNCTION
 // Newton-Raphson solver for density equation
 Real newton_density_solver(Real rho_guess, const Real rho_hot, const Real beta_hot, const Real contrast, 
-  Real tol, int max_iter);
+  Real alpha_magdens, Real tol, int max_iter);
 KOKKOS_INLINE_FUNCTION 
 Real solve_density_profile_NR(const Real z, const Real rho_hot, const Real beta_hot,
-  const Real contrast);
+  const Real contrast, Real alpha_magdens);
 } // namespace
 
 //----------------------------------------------------------------------------------------
@@ -148,7 +148,6 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->gamma_adi         = eos.gamma;
   ptrml->dfloor            = eos.dfloor;
   ptrml->pfloor            = eos.pfloor;
-  Real pfloor              = ptrml->pfloor;
   Real number_density      = pin->GetOrAddReal("problem", "n0", 0.1);
   Real rho_0               = pin->GetReal("problem", "rho_0");
   ptrml->rho_0             = rho_0;
@@ -189,6 +188,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   ptrml->beta_lo           = beta_lo;
   Real beta_hi            = pin->GetReal("problem", "beta_hi");
   ptrml->beta_hi           = beta_hi;
+  ptrml->alpha_magdens     = pin->GetOrAddReal("problem", "alpha_magdens", 1.0/2.0);
   ptrml->xi                = pin->GetReal("problem", "xi");
   ptrml->alpha_heat        = (beta_lo-beta_hi) * (std::log(T_cold/T_peak) / std::log(contrast)) - beta_hi;
   ptrml->heat_coefficient  = pow(T_cold/T_peak, (beta_hi-beta_lo) * (std::log(T_cold/T_peak) / std::log(contrast) + 1));
@@ -275,6 +275,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     std::cout << std::setprecision(16) << "T_cold = " << T_cold << "\n";
     std::cout << std::setprecision(16) << "beta_hi = " << beta_hi << "\n";
     std::cout << std::setprecision(16) << "beta_lo = " << beta_lo << "\n";
+    std::cout << std::setprecision(16) << "alpha_magdens = " << ptrml->alpha_magdens << "\n";
     std::cout << std::setprecision(16) << "xi = " << ptrml->xi << "\n";
     std::cout << std::setprecision(16) << "t_shear = " << ptrml->t_shear << "\n";
     std::cout << std::setprecision(16) << "z_interface = " << ptrml->z_interface << "\n";
@@ -382,6 +383,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int B_direction = pin->GetOrAddInteger("problem", "B_direction", 1); // 0 = x, 1 = y, 2 = z
       // parameter to scale the initial magnetic field according to the compression ratio
       bool B_dens_ratio = pin->GetOrAddBoolean("problem", "B_dens_ratio", false); 
+      Real alpha_magdens = ptrml->alpha_magdens;  // power-law index for B-field scaling with density profile in cold gas
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
         Real &x3min = size.d_view(m).x3min;
@@ -403,13 +405,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
           if(x3v > B_z_uppboundary) z_weight *= std::exp(-2.*(x3v-B_z_uppboundary)/B_z_thickness);
           if(x3v < B_z_lowboundary) z_weight *= std::exp(-2.*(B_z_lowboundary-x3v)/B_z_thickness);
         }
-        b0_.x1f(m,k,j,i) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
-        b0_.x2f(m,k,j,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
-        b0_.x3f(m,k,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
-
-        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
-        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
-        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sqrt(2*pgas_0/plasma_beta)*z_weight: 0.0;
+        Real pmag_z = pgas_0/plasma_beta;
 
         if(B_dens_ratio){
           // Scale the magnetic field according to the compression ratio
@@ -417,25 +413,22 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
           Real ptot_0 = pgas_0*(1.0+1.0/plasma_beta);
           Real contrast_z = (contrast + (1.0-contrast) * 0.5 * (1.0+std::tanh((x3v-z_interface)/smoothing_thickness)));
           Real temp_z = temp_0/contrast_z;
-          Real rho_z = solve_density_profile_NR(x3v, rho_0, plasma_beta, contrast_z);
+          Real rho_z = solve_density_profile_NR(x3v, rho_0, plasma_beta, contrast_z, alpha_magdens);
           Real pgas_z = rho_z*temp_z;
-          Real pmag_z = fmax(ptot_0 - pgas_z, 0.0);
+          pmag_z = fmax(ptot_0 - pgas_z, 0.0);
           // Now update the density and pressure to be consistent with the magnetic field
           w0(m,IDN,k,j,i) = rho_z;
           if (eos.is_ideal) {
             w0(m,IEN,k,j,i) = pgas_z/gm1;
           }
-          Real sign_z = 1.0;
-          // flip the direction of the magnetic field at the interface for tanh profile
-          if(tanh_mag) sign_z = (x3v > z_interface) ? 1.0 : -1.0; 
-          b0_.x1f(m,k,j,i) = (B_direction == 0) ? sign_z*sqrt(2*pmag_z): 0.0;
-          b0_.x2f(m,k,j,i) = (B_direction == 1) ? sign_z*sqrt(2*pmag_z): 0.0;
-          b0_.x3f(m,k,j,i) = (B_direction == 2) ? sign_z*sqrt(2*pmag_z): 0.0;
-
-          if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? sign_z*sqrt(2*pmag_z): 0.0;
-          if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? sign_z*sqrt(2*pmag_z): 0.0;
-          if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? sign_z*sqrt(2*pmag_z): 0.0;
         }
+        b0_.x1f(m,k,j,i) = (B_direction == 0) ? z_weight*sqrt(2*pmag_z): 0.0;
+        b0_.x2f(m,k,j,i) = (B_direction == 1) ? z_weight*sqrt(2*pmag_z): 0.0;
+        b0_.x3f(m,k,j,i) = (B_direction == 2) ? z_weight*sqrt(2*pmag_z): 0.0;
+
+        if (i==ie) b0_.x1f(m,k,j,i+1) = (B_direction == 0) ? z_weight*sqrt(2*pmag_z): 0.0;
+        if (j==je) b0_.x2f(m,k,j+1,i) = (B_direction == 1) ? z_weight*sqrt(2*pmag_z): 0.0;
+        if (k==ke) b0_.x3f(m,k+1,j,i) = (B_direction == 2) ? z_weight*sqrt(2*pmag_z): 0.0;
       });
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
@@ -467,7 +460,6 @@ void UserZBoundaryConditions(Mesh *pm) {
   int &ng = indcs.ng;
   int n1 = indcs.nx1 + 2*ng;
   int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
-  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
 
   auto &mb_bcs = pmbp->pmb->mb_bcs;
   bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
@@ -484,16 +476,7 @@ void UserZBoundaryConditions(Mesh *pm) {
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   int nvar = u0_.extent_int(1);
 
-
-  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
-  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
-  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
-  int nmb1 = pmbp->nmb_thispack - 1;
-
-  Real min_dens = std::numeric_limits<Real>::max();
-  Real max_temp = std::numeric_limits<Real>::min();
-
-  
+  int ks = indcs.ks, ke = indcs.ke;
 
   auto gm1 = eos.gamma - 1.0;
   Real use_e = eos.use_e;
@@ -608,6 +591,7 @@ void UserZBoundaryConditions(Mesh *pm) {
 
   // Now implement frame tracking for the mixing layer
   // Perform a Galilean shift such that the interface stays close to the center and does not interact with the boundaries.
+  // int nmb1 = pmbp->nmb_thispack - 1;
 
   // if (ptrml->use_frame_tracking && pm->time > ptrml->t_frame_tracking_start && pm->ncycle % ptrml->n_frame_track == 0) {
 
@@ -751,7 +735,6 @@ void UserTimeStep(Mesh *pm){
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   Real dtnew_loc = static_cast<Real>(std::numeric_limits<float>::max());
-  auto &size = pmbp->pmb->mb_size;
 
   bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
 
@@ -776,6 +759,10 @@ void UserTimeStep(Mesh *pm){
   Real alpha_heat = ptrml->alpha_heat;
   Real dt_cutoff = ptrml->dt_cutoff;
   Real cfl_cool = ptrml->cfl_cool;
+
+  // For applying density ceiling
+  bool use_dens_ceiling = ptrml->use_dens_ceiling;
+  Real dens_ceiling = ptrml->dens_ceiling;
 
   // find smallest (e/cooling_rate) in each cell
   Kokkos::parallel_reduce("srcterms_cooling_newdt",
@@ -805,6 +792,9 @@ void UserTimeStep(Mesh *pm){
     Real cooling_heating = FLT_MIN;
 
     if (temp>T_cutoff){
+      cooling_heating = FLT_MIN;
+    } else if (use_dens_ceiling && w0(m,IDN,k,j,i) > dens_ceiling) {
+      // If density is above ceiling, we set cooling/heating to zero
       cooling_heating = FLT_MIN;
     } else {
       Real Edot_cool = 1.5 * xi * pgas_0/t_shear * SQR(pres/pgas_0);
@@ -859,14 +849,11 @@ void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   int is = indcs.is, nx1 = indcs.nx1;
   int js = indcs.js, nx2 = indcs.nx2;
   int ks = indcs.ks, nx3 = indcs.nx3;
-  int nmb1 = pmbp->nmb_thispack - 1;
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   auto &size = pmbp->pmb->mb_size;
   Real bta_time = bdt/pm->dt;
-  Real cfl_no = pm->cfl_no;
-  auto &eos = eos_data;
   Real use_e = eos_data.use_e;
   Real gamma = eos_data.gamma;
   Real gm1 = gamma - 1.0;
@@ -911,7 +898,9 @@ void AddCoolingHeating(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     Real cooling_heating=0.0;
 
     if (temp>T_cutoff){
-      cooling_heating=  0.0;
+      cooling_heating=  FLT_MIN; // No cooling/heating if temperature exceeds cutoff
+    } else if (use_dens_ceiling && dens > dens_ceiling) {
+      cooling_heating = FLT_MIN; // No cooling/heating if density exceeds ceiling
     } else {
       Real Edot_cool = 1.5 * xi * pgas_0/t_shear * SQR(pres/pgas_0);
       Edot_cool *= (temp<T_peak) ? pow(temp/T_peak, -beta_lo):pow(temp/T_peak, -beta_hi);
@@ -952,12 +941,10 @@ void ApplyTempCeiling(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   int is = indcs.is, nx1 = indcs.nx1;
   int js = indcs.js, nx2 = indcs.nx2;
   int ks = indcs.ks, nx3 = indcs.nx3;
-  int nmb1 = pmbp->nmb_thispack - 1;
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   Real bta_time = bdt/pm->dt;
-  auto &eos = eos_data;
   Real use_e = eos_data.use_e;
   Real gamma = eos_data.gamma;
   Real gm1 = gamma - 1.0;
@@ -1025,12 +1012,10 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
   int is = indcs.is, nx1 = indcs.nx1;
   int js = indcs.js, nx2 = indcs.nx2;
   int ks = indcs.ks, nx3 = indcs.nx3;
-  int nmb1 = pmbp->nmb_thispack - 1;
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   Real bta_time = bdt/pm->dt;
-  auto &eos = eos_data;
   Real use_e = eos_data.use_e;
   Real gamma = eos_data.gamma;
   Real gm1 = gamma - 1.0;
@@ -1047,7 +1032,6 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
     j += js;
     Real dens=1.0, temp = 1.0, eint = 1.0;
     Real eint_new = 1.0; Real deint = 0.0;
-    Real dTemp = 0.0;
     dens = w0(m,IDN,k,j,i);
     if (use_e) {
       eint = w0(m,IEN,k,j,i);
@@ -1105,7 +1089,6 @@ void AdjustTempTFloor(Mesh *pm, const Real bdt, DvceArray5D<Real> &u0,
 void UserRefine(MeshBlockPack* pmbp) {
   // capture variables for kernels
   Mesh *pm = pmbp->pmesh;
-  auto &size = pmbp->pmb->mb_size;
   auto &indcs = pm->mb_indcs;
   int &is = indcs.is, nx1 = indcs.nx1;
   int &js = indcs.js, nx2 = indcs.nx2;
@@ -1123,7 +1106,6 @@ void UserRefine(MeshBlockPack* pmbp) {
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
   Real use_e = eos.use_e;
   Real gm1 = eos.gamma - 1.0;
-  Real gamma = eos.gamma;
 
   // maximum intercell density ratio
   Real density_ratio_threshold = ptrml->density_ratio_threshold;
@@ -1213,9 +1195,9 @@ void FrameTracking(Mesh *pm) {
   MeshBlockPack *pmbp = pm->pmb_pack;
   auto &indcs = pm->mb_indcs;
   int &ng = indcs.ng;
-  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
-  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
-  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
+  int is = indcs.is, nx1 = indcs.nx1;
+  int js = indcs.js, nx2 = indcs.nx2;
+  int ks = indcs.ks, nx3 = indcs.nx3;
   int n1 = indcs.nx1 + 2*ng;
   int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
   int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
@@ -1224,7 +1206,6 @@ void FrameTracking(Mesh *pm) {
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   auto &size = pmbp->pmb->mb_size;
-  Real cfl_no = pm->cfl_no;
   bool is_hydro = (pmbp->phydro != nullptr) ? true : false;
   bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
   EOS_Data &eos = (is_mhd) ?
@@ -1247,9 +1228,6 @@ void FrameTracking(Mesh *pm) {
   Real mean_z_frame_tracking = ptrml->z_interface; // We'll try to keep the interface near the initial value
   Real max_vz_frame_tracking = ptrml->max_vz_frame_tracking; // Maximum velocity that we impart to the domain during frame-tracking
 
-  Real x3min_mesh = pm->mesh_size.x3min;
-  Real x3max_mesh = pm->mesh_size.x3max;
-
   auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
   auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
 
@@ -1271,7 +1249,6 @@ void FrameTracking(Mesh *pm) {
       temp = w0(m,ITM,k,j,i);
       eint = w0(m,ITM,k,j,i)*dens/gm1;
     }
-    Real pres = eint*gm1;
 
     Real &x3min = size.d_view(m).x3min;
     Real &x3max = size.d_view(m).x3max;
@@ -1352,24 +1329,17 @@ void FrameTracking(Mesh *pm) {
 void Diagnostic(Mesh *pm) {
   MeshBlockPack *pmbp = pm->pmb_pack;
   auto &indcs = pm->mb_indcs;
-  int &ng = indcs.ng;
-  int is = indcs.is, ie = indcs.ie, nx1 = indcs.nx1;
-  int js = indcs.js, je = indcs.je, nx2 = indcs.nx2;
-  int ks = indcs.ks, ke = indcs.ke, nx3 = indcs.nx3;
-  int n1 = indcs.nx1 + 2*ng;
-  int n2 = (indcs.nx2 > 1)? (indcs.nx2 + 2*ng) : 1;
-  int n3 = (indcs.nx3 > 1)? (indcs.nx3 + 2*ng) : 1;
-  int nmb1 = pmbp->nmb_thispack - 1;
+  int is = indcs.is, nx1 = indcs.nx1;
+  int js = indcs.js, nx2 = indcs.nx2;
+  int ks = indcs.ks, nx3 = indcs.nx3;
   const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
   const int nkji = nx3*nx2*nx1;
   const int nji  = nx2*nx1;
   auto &size = pmbp->pmb->mb_size;
-  Real cfl_no = pm->cfl_no;
   bool is_mhd = (pmbp->pmhd != nullptr) ? true : false;
   EOS_Data &eos = (is_mhd) ?
                   pmbp->pmhd->peos->eos_data : pmbp->phydro->peos->eos_data;
 
-  auto &u0 = (is_mhd) ? pmbp->pmhd->u0 : pmbp->phydro->u0;
   auto &w0 = (is_mhd) ? pmbp->pmhd->w0 : pmbp->phydro->w0;
   DvceArray5D<Real> bcc0; // Initialize as an empty view
   if(is_mhd) bcc0 = pmbp->pmhd->bcc0;
@@ -1664,12 +1634,7 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
   int js = indcs.js; int nx2 = indcs.nx2;
   int ks = indcs.ks; int nx3 = indcs.nx3;
 
-  // Get the extent of the boxes
-
-  Real lxmax1 = pm->mesh_size.x1max;
-  Real lxmin1 = pm->mesh_size.x1min;
-  Real lxmax2 = pm->mesh_size.x2max;
-  Real lxmin2 = pm->mesh_size.x2min;
+  // Get the extent of the boxes along z
   Real lxmax3 = pm->mesh_size.x3max;
   Real lxmin3 = pm->mesh_size.x3min;
 
@@ -1727,7 +1692,6 @@ void UserHistOutput(HistoryData *pdata, Mesh *pm) {
     Real velx = w0(m,IVX,k,j,i);
     Real vely = w0(m,IVY,k,j,i);
     Real velz = w0(m,IVZ,k,j,i);
-    Real mom3 = dens*velz;
 
     Real temp = 0.0;
     Real eint = 0.0;
@@ -1963,30 +1927,30 @@ void TRMLFinalWork(ParameterInput *pin, Mesh *pm) {
 // Some utility functions for calculating the initial density profile in MHD problems
 // Calculate density equation value
 KOKKOS_INLINE_FUNCTION
-Real density_equation(Real rho, Real rho_hot, Real beta_hot, Real contrast) {
-  Real left_side = rho + (pow(rho, 4.0/3.0) * contrast)/(beta_hot * pow(rho_hot, 1.0/3.0));
+Real density_equation(Real rho, Real rho_hot, Real beta_hot, Real contrast, Real alpha_magdens) {
+  Real left_side = rho + (pow(rho, 2.0*alpha_magdens) * contrast)/(beta_hot * pow(rho_hot, 2.0*alpha_magdens-1.0));
   Real right_side = (1.0 + 1.0/beta_hot) * rho_hot * contrast;
   return left_side - right_side;
 }
 
 // Calculate derivative of density equation
 KOKKOS_INLINE_FUNCTION
-Real density_equation_derivative(Real rho, Real rho_hot, Real beta_hot, Real contrast) {
-  return 1.0 + (4.0/3.0) * pow(rho, 1.0/3.0) * contrast / (beta_hot * pow(rho_hot, 1.0/3.0));
+Real density_equation_derivative(Real rho, Real rho_hot, Real beta_hot, Real contrast, Real alpha_magdens) {
+  return 1.0 + 2.0 * alpha_magdens * pow(rho, 2.0*alpha_magdens-1.0) * contrast / (beta_hot * pow(rho_hot, 2.0*alpha_magdens-1.0));
 }
 
 KOKKOS_INLINE_FUNCTION
 // Newton-Raphson solver for density equation
 Real newton_density_solver(Real rho_guess, const Real rho_hot, const Real beta_hot, const Real contrast, 
-  Real tol=1e-8, int max_iter=100) {
+  Real alpha_magdens, Real tol=1e-8, int max_iter=100) {
   Real rho = rho_guess;
 
   for (int iter = 0; iter < max_iter; ++iter) {
   // Function value
-  Real f = density_equation(rho, rho_hot, beta_hot, contrast);
+  Real f = density_equation(rho, rho_hot, beta_hot, contrast, alpha_magdens);
 
   // Derivative of function
-  Real df = density_equation_derivative(rho, rho_hot, beta_hot, contrast);
+  Real df = density_equation_derivative(rho, rho_hot, beta_hot, contrast, alpha_magdens);
 
   // Newton step
   Real rho_new = rho - f/df;
@@ -2004,8 +1968,8 @@ return rho; // Return last value if max_iter reached
 
 KOKKOS_INLINE_FUNCTION 
 Real solve_density_profile_NR(const Real z, const Real rho_hot, const Real beta_hot,
-  const Real contrast) {
-  return newton_density_solver(rho_hot, rho_hot, beta_hot, contrast);
+  const Real contrast, Real alpha_magdens) {
+  return newton_density_solver(rho_hot, rho_hot, beta_hot, contrast, alpha_magdens);
 }
 
 } //namespace
