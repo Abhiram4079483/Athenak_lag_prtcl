@@ -22,6 +22,7 @@
 #include "globals.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
+#include "dyn_grmhd/dyn_grmhd.hpp"
 #include "coordinates/adm.hpp"
 #include "z4c/tmunu.hpp"
 #include "z4c/z4c.hpp"
@@ -77,6 +78,14 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
        << "Output of MHD variable requested in <output> block '"
        << out_params.block_name << "' but no MHD object has been constructed."
        << std::endl << "Input file is likely missing a <mhd> block" << std::endl;
+    exit(EXIT_FAILURE);
+  }
+  if ((ivar==53) && (pm->pmb_pack->pdyngr == nullptr)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+       << "Output of DynMHD variable requested in <output> block '"
+       << out_params.block_name << "' but no DynMHD object has been constructed."
+       << std::endl << "Input file is likely missing a <adm> or <z4c>, and/or <mhd> block"
+       << std::endl;
     exit(EXIT_FAILURE);
   }
   if ((ivar==54) && (pm->pmb_pack->pturb == nullptr)) {
@@ -247,7 +256,11 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
         variable.compare("rad_hydro_w_e") == 0 ||
         variable.compare("rad_hydro_w") == 0) {
       if (pm->pmb_pack->phydro->peos->eos_data.is_ideal) {
-        outvars.emplace_back("eint",4,&(pm->pmb_pack->phydro->w0));
+        if (pm->pmb_pack->pdyngr != nullptr) {
+          outvars.emplace_back("press",4,&(pm->pmb_pack->phydro->w0));
+        } else {
+          outvars.emplace_back("eint",4,&(pm->pmb_pack->phydro->w0));
+        }
       }
     }
 
@@ -260,7 +273,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       int nvars = nhyd + pm->pmb_pack->phydro->nscalars;
       for (int n=nhyd; n<nvars; ++n) {
         char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nhyd));
+        std::snprintf(number,sizeof(number),"%02d",(n - nhyd)%100);
         std::string vname;
         vname.assign("r_");
         vname.append(number);
@@ -277,7 +290,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       int nvars = nhyd + pm->pmb_pack->phydro->nscalars;
       for (int n=nhyd; n<nvars; ++n) {
         char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nhyd));
+        std::snprintf(number,sizeof(number),"%02d",(n - nhyd)%100);
         std::string vname;
         vname.assign("s_");
         vname.append(number);
@@ -377,7 +390,11 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
         variable.compare("rad_mhd_w") == 0 ||
         variable.compare("rad_mhd_w_bcc") == 0) {
       if (pm->pmb_pack->pmhd->peos->eos_data.is_ideal) {
-        outvars.emplace_back("eint",4,&(pm->pmb_pack->pmhd->w0));
+        if (pm->pmb_pack->pdyngr != nullptr) {
+          outvars.emplace_back("press",4,&(pm->pmb_pack->pmhd->w0));
+        } else {
+          outvars.emplace_back("eint",4,&(pm->pmb_pack->pmhd->w0));
+        }
       }
     }
 
@@ -392,7 +409,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       int nvars = nmhd + pm->pmb_pack->pmhd->nscalars;
       for (int n=nmhd; n<nvars; ++n) {
         char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nmhd));
+        std::snprintf(number,sizeof(number),"%02d",(n - nmhd)%100);
         std::string vname;
         vname.assign("r_");
         vname.append(number);
@@ -411,7 +428,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       int nvars = nmhd + pm->pmb_pack->pmhd->nscalars;
       for (int n=nmhd; n<nvars; ++n) {
         char number[3];
-        std::snprintf(number,sizeof(number),"%02d",(n - nmhd));
+        std::snprintf(number,sizeof(number),"%02d",(n - nmhd)%100);
         std::string vname;
         vname.assign("s_");
         vname.append(number);
@@ -449,6 +466,13 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
         variable.compare("rad_mhd_u_bcc") == 0 ||
         variable.compare("rad_mhd_w_bcc") == 0) {
       outvars.emplace_back("bcc3",2,&(pm->pmb_pack->pmhd->bcc0));
+    }
+
+    // MHD temperature
+    if (variable.compare("mhd_t") == 0 ||
+        ((variable.compare("mhd_w") == 0 ||
+          variable.compare("mhd_w_bcc") == 0) && pm->pmb_pack->pdyngr !=nullptr)) {
+      outvars.emplace_back("temperature",0,&(pm->pmb_pack->pdyngr->temperature));
     }
 
     // hydro/mhd z-component of vorticity (useful in 2D)
@@ -610,12 +634,45 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       outvars.emplace_back("jcon3",3,&(derived_var));
     }
 
-    // mhd divergence of B
-    if (variable.compare("mhd_divb") == 0) {
+    // Hydro SGS tensor
+    if (variable.compare("hydro_sgs") == 0) {
       out_params.contains_derived = true;
-      out_params.n_derived += 1;
-      int i_derived = out_params.n_derived - 1;
-      outvars.emplace_back("divb",i_derived,&(derived_var));
+      // emplace all 23 components of the SGS tensor
+      for (int i=0; i<23; ++i) {
+          std::string variable_name;
+          variable_name.assign("hydro_sgs_");
+          variable_name.append(std::to_string(i+1));
+          out_params.n_derived += 1;
+          outvars.emplace_back(variable_name,i,&(derived_var));
+      }
+    }
+
+    // Mhd SGS tensor
+    if (variable.compare("mhd_sgs") == 0) {
+      out_params.contains_derived = true;
+      // emplace all 59 components of the SGS tensor
+      for (int i=0; i<59; ++i) {
+          std::string variable_name;
+          variable_name.assign("mhd_sgs_");
+          variable_name.append(std::to_string(i+1));
+          out_params.n_derived += 1;
+          outvars.emplace_back(variable_name.c_str(),i,&(derived_var));
+      }
+    }
+
+    // mhd_dynamo_ks
+    if (variable.compare("mhd_dynamo_ks") == 0) {
+      out_params.contains_derived = true;
+      // emplace all 8 components of the SGS tensor
+      outvars.emplace_back("mhd_dynamo_B^2",0,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_B^4",1,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_dB^2",2,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_BdB^2",3,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_|BxJ|^2",4,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_|B.J|^2",5,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_U^2",6,&(derived_var));
+      outvars.emplace_back("mhd_dynamo_dU",7,&(derived_var));
+      out_params.n_derived += 8;
     }
 
     // turbulent forcing

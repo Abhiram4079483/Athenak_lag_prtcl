@@ -1,9 +1,9 @@
 #ifndef ATHENA_HPP_
 #define ATHENA_HPP_
 //========================================================================================
-// AthenaXXX astrophysical plasma code
-// Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
-// Licensed under the 3-clause BSD License (the "LICENSE")
+// AthenaK astrophysical fluid dynamics & numerical relativity code
+// Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the AthenaK collaboration
+// Licensed under the 3-clause BSD License, see LICENSE file for details
 //========================================================================================
 //! \file athena.hpp
 //  \brief contains Athena++ general purpose types, structures, enums, etc.
@@ -37,12 +37,19 @@ using Real = double;
 //----------------------------------------------------------------------------------------
 // general purpose macros (never modified)
 
-// number of bits needed to store MeshBlock local ID in each rank in an integer.  Thus
-// maximum number of MBs per rank is 2^(NUM_BITS_LID).  Limit is set by MPI tag limit
+// number of bits used to store MeshBlock local ID in MPI message tags.  Thus maximum
+// number of MBs per rank is 2^(NUM_BITS_LID). This limit is required because the MPI
+// standard requires signed int tag, with MPI_TAG_UB>=2^15-1 = 32,767 (inclusive). In fact
+// virtually every library allows this limit to be exceeded. As of 2025, the Intel MPI
+// library provided the most stringent limit of 20 bits per tag. Six bits are needed to
+// store the buffer ID, leaving NUM_BITS_LID=14
 #define NUM_BITS_LID 14
 
 #define SQR(x) ( (x)*(x) )
 #define SIGN(x) ( ((x) < 0.0) ? -1.0 : 1.0 )
+#define ONE_3RD  0.3333333333333333
+#define TWO_3RDS 0.6666666666666667
+#define FOUR_3RDS 1.333333333333333
 
 // data types only used in physics modules (defined here to avoid recursive dependencies)
 
@@ -343,7 +350,11 @@ inline void par_for_outer(const std::string &name, DevExeSpace exec_space,
                           size_t scr_size, const int scr_level,
                           const int kl, const int ku, const Function &function) {
   const int nk = ku - kl + 1;
+#if defined(KOKKOS_ARCH_VEGA90A)
+  Kokkos::TeamPolicy<> policy(exec_space, nk, 256);
+#else
   Kokkos::TeamPolicy<> policy(exec_space, nk, Kokkos::AUTO);
+#endif
   Kokkos::parallel_for(name, policy.set_scratch_size(scr_level,Kokkos::PerTeam(scr_size)),
   KOKKOS_LAMBDA(TeamMember_t tmember) {
     const int k = tmember.league_rank() + kl;
@@ -361,7 +372,11 @@ inline void par_for_outer(const std::string &name, DevExeSpace exec_space,
   const int nk = ku - kl + 1;
   const int nj = ju - jl + 1;
   const int nkj = nk*nj;
+#if defined(KOKKOS_ARCH_VEGA90A)
+  Kokkos::TeamPolicy<> policy(exec_space, nkj, 256);
+#else
   Kokkos::TeamPolicy<> policy(exec_space, nkj, Kokkos::AUTO);
+#endif
   Kokkos::parallel_for(name, policy.set_scratch_size(scr_level,Kokkos::PerTeam(scr_size)),
   KOKKOS_LAMBDA(TeamMember_t tmember) {
     const int k = tmember.league_rank()/nj + kl;
@@ -382,7 +397,11 @@ inline void par_for_outer(const std::string &name, DevExeSpace exec_space,
   const int nj = ju - jl + 1;
   const int nkj  = nk*nj;
   const int nnkj = nn*nk*nj;
+#if defined(KOKKOS_ARCH_VEGA90A)
+  Kokkos::TeamPolicy<> policy(exec_space, nnkj, 256);
+#else
   Kokkos::TeamPolicy<> policy(exec_space, nnkj, Kokkos::AUTO);
+#endif
   Kokkos::parallel_for(name, policy.set_scratch_size(scr_level,Kokkos::PerTeam(scr_size)),
   KOKKOS_LAMBDA(TeamMember_t tmember) {
     int n = (tmember.league_rank())/nkj;
@@ -409,7 +428,11 @@ inline void par_for_outer(const std::string &name, DevExeSpace exec_space,
   const int nkj   = nk*nj;
   const int nnkj  = nn*nk*nj;
   const int nmnkj = nm*nn*nk*nj;
+#if defined(KOKKOS_ARCH_VEGA90A)
+  Kokkos::TeamPolicy<> policy(exec_space, nmnkj, 256);
+#else
   Kokkos::TeamPolicy<> policy(exec_space, nmnkj, Kokkos::AUTO);
+#endif
   Kokkos::parallel_for(name, policy.set_scratch_size(scr_level,Kokkos::PerTeam(scr_size)),
   KOKKOS_LAMBDA(TeamMember_t tmember) {
     int m = (tmember.league_rank())/nnkj;
@@ -481,3 +504,4 @@ struct reduction_identity< array_sum::GlobalSum > {
 }
 
 #endif // ATHENA_HPP_
+
