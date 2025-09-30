@@ -22,7 +22,7 @@
 // #endif
 
 #define NOUTPUT_CHOICES 157
-// choices for output variables used in <ouput> blocks in input file
+// choices for output variables used in <output> blocks in input file
 // TO ADD MORE CHOICES:
 //   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
 //   - add code to load new variables in BaseOutputType constructor

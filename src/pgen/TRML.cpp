@@ -1380,7 +1380,6 @@ void Diagnostic(Mesh *pm) {
   Real max_z_vely = -10.0;
 
   auto force_ = pmbp->pturb->force;
-
   // find smallest (e/cooling_rate) in each cell
   Kokkos::parallel_reduce("diagnostic", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
   KOKKOS_LAMBDA(const int &idx, Real &min_dt, Real &min_d, Real &min_v, Real &min_t,
@@ -1481,8 +1480,15 @@ void Diagnostic(Mesh *pm) {
   if (pcond != nullptr) {
     Real dt_cond = (is_mhd) ? pmbp->pmhd->pcond->dtnew : pmbp->phydro->pcond->dtnew;
   }
-  Real dt_src  = (is_mhd) ? pmbp->pmhd->psrc->dtnew  : pmbp->phydro->psrc->dtnew;
-  Real dt_user  = pmbp->pmesh->pgen->dtnew;
+  Real dt_src  = FLT_MAX;
+  auto *psrc = (is_mhd) ? pmbp->pmhd->psrc : pmbp->phydro->psrc;
+  if (psrc != nullptr) {
+    dt_src  = psrc->dtnew;
+  }
+  Real dt_user  = FLT_MAX;
+  if (pmbp->pmesh->pgen->user_dt) {
+    dt_user = pmbp->pmesh->pgen->dtnew;
+  }
 #if MPI_PARALLEL_ENABLED
   Real m_min[12] = {dtnew,min_dens,min_vtot,min_temp,min_eint,dt_hyd,dt_cond,dt_src,dt_user,min_z_peak,min_z_shear,min_z_vely};
   Real m_max[7] = {max_dens,max_vtot,max_temp,max_eint,max_z_peak,max_z_shear,max_z_vely};
