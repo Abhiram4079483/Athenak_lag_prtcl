@@ -328,6 +328,8 @@ int main(int argc, char *argv[]) {
                                                      single_file_per_rank);
     restartfile.Close(single_file_per_rank);
   }
+  pmesh->FinalizeParticleDataStructures(pinput);
+
   //--- Step 6. --------------------------------------------------------------------------
   // Construct Driver and Outputs. Actual outputs (including initial conditions) are made
   // in Driver.Initialize(). Add wall clock timer to Driver if necessary.
