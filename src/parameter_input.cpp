@@ -106,7 +106,7 @@ void ParameterInput::CheckBlockNames() {
     "time", "problem", "output",
     "hydro", "mhd", "ion-neutral", "radiation", "z4c", "z4c_amr",
     "rad_srcterms", "hydro_srcterms", "mhd_srcterms", 
-    "turb_driving", "units"
+    "turb_driving", "units", "particles"
     };
 
   for (auto it1 = block.begin(); it1 != block.end(); ++it1) {
