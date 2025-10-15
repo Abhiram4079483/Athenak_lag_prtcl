@@ -98,6 +98,8 @@ void Particles::PushLagrangianMC() {
   auto &flx3_ = uflxidn_.x3f;
 
   auto &rand_pool64_ = rand_pool64;
+  int ncycle = pmy_pack->pmesh->ncycle;
+  int64_t rseed = random_seed;  // Capture random_seed to avoid implicit 'this' capture
 
   // GNW 2024-JUL-5: Warning, this may not play well with AMR
   par_for("part_update",DevExeSpace(),0,(nprtcl_thispack-1),
@@ -138,9 +140,13 @@ void Particles::PushLagrangianMC() {
       flx3_left = flx3_left < 0 ? 0 : flx3_left;
       flx3_right = flx3_right < 0 ? 0 : flx3_right;
 
-      auto rand_gen = rand_pool64_.get_state();
-      Real rand = rand_gen.frand();
-      rand_pool64_.free_state(rand_gen);  // free state for use by other threads
+      // Deterministic random seed: tag * prime1 + ncycle * prime2 + input_seed
+      // Using large primes to avoid correlations: 7919 and 104729
+      int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed;
+      
+      // Use Kokkos random generator with deterministic seed
+      Kokkos::Random_XorShift64_Pool<>::generator_type gen(det_seed);
+      Real rand = gen.frand();
 
       // save refinement level of current zone
       pi(PLASTLEVEL,p) = mblev.d_view(m);
@@ -197,6 +203,8 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
   auto &flx3_ = uflxidn_.x3f;
 
   auto &rand_pool64_ = rand_pool64;
+  int ncycle = pmy_pack->pmesh->ncycle;
+  int64_t rseed = random_seed;  // Capture random_seed to avoid implicit 'this' capture
 
   par_for("particle_meshshift",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
@@ -337,9 +345,14 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
         flx3 /= flx_total;
         flx4 /= flx_total;
 
-        auto rand_gen = rand_pool64_.get_state();
-        Real rand = rand_gen.frand();
-        rand_pool64_.free_state(rand_gen);  // free state for use by other threads
+        // Deterministic random seed: tag * prime1 + ncycle * prime2 + input_seed
+        // Using large primes to avoid correlations: 7919 and 104729
+        // Add 1 to differentiate from the seed used in PushLagrangianMC
+        int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed + 1;
+        
+        // Use Kokkos random generator with deterministic seed
+        Kokkos::Random_XorShift64_Pool<>::generator_type gen(det_seed);
+        Real rand = gen.frand();
 
         int target_zone = 4;
         if (rand < flx1) {
