@@ -9,11 +9,14 @@
 #include <iostream>
 #include <string>
 #include <algorithm>
+#include <limits>
 
 #include "athena.hpp"
 #include "globals.hpp"
 #include "parameter_input.hpp"
 #include "mesh/mesh.hpp"
+#include "hydro/hydro.hpp"
+#include "mhd/mhd.hpp"
 #include "bvals/bvals.hpp"
 #include "particles.hpp"
 
@@ -30,6 +33,9 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     std::exit(EXIT_FAILURE);
   }
 
+  // read random seed for particle random number generation
+  random_seed = pin->GetOrAddInteger("particles","random_seed",-1 - pmy_pack->gids);
+
   // read number of particles per cell, and calculate number of particles this pack
   Real ppc = pin->GetOrAddReal("particles","ppc",1.0);
 
@@ -45,6 +51,8 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     std::string ptype = pin->GetString("particles","particle_type");
     if (ptype.compare("cosmic_ray") == 0) {
       particle_type = ParticleType::cosmic_ray;
+    } else if (ptype.compare("lagrangian_mc") == 0) {
+      particle_type = ParticleType::lagrangian_mc;
     } else {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                 << std::endl << "Particle type = '" << ptype << "' not recognized"
@@ -58,6 +66,21 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     std::string ppush = pin->GetString("particles","pusher");
     if (ppush.compare("drift") == 0) {
       pusher = ParticlesPusher::drift;
+      if (particle_type == ParticleType::lagrangian_mc) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "Particle pusher 'drift' not allowed for lagrangian_mc"
+                  << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+    } else if (ppush.compare("lagrangian_mc") == 0) {
+      // force driver to inherit timestep from fluid by setting particle dt to max value
+      dtnew = std::numeric_limits<float>::max();
+      pusher = ParticlesPusher::lagrangian_mc;
+      if (ppack->pmhd != nullptr) {
+        ppack->pmhd->SetSaveUFlxIdn();
+      } else if (ppack->phydro != nullptr) {
+        ppack->phydro->SetSaveUFlxIdn();
+      }
     } else {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                 << std::endl << "Particle pusher must be specified in <particles> block"
@@ -75,10 +98,21 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   switch (particle_type) {
     case ParticleType::cosmic_ray:
       {
-        int ndim=4;
-        if (pmy_pack->pmesh->three_d) {ndim+=2;}
-        nrdata = ndim;
+        // save particle position then velocity for compiler optimizations even though
+        // 2d runs will not require all six real entries
+        nrdata = 6;
         nidata = 2;
+        break;
+      }
+    case ParticleType::lagrangian_mc:
+      {
+        nrdata = 3;
+        nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)
+        // gid, ptag, lastmove, lastlevel
+        // lastmove:
+        //  if >= 0 => save parity of current zone stored as (i_isodd,j_isodd,k_isodd) * 8
+        //  if -1   => freeze particle and perform no updates or position checks
+        //  if -2   => remove from domain at next chance (TODO NOT IMPLEMENTED)
         break;
       }
     default:
@@ -87,7 +121,11 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   Kokkos::realloc(prtcl_rdata, nrdata, nprtcl_thispack);
   Kokkos::realloc(prtcl_idata, nidata, nprtcl_thispack);
 
+  // Initialize random number generator pool with seed based on gids
+  rand_pool64 = Kokkos::Random_XorShift64_Pool<>(random_seed);
+
   // allocate boundary object
+  min_radius = -1;
   pbval_part = new ParticlesBoundaryValues(this, pin);
 }
 
@@ -95,6 +133,20 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
 // destructor
 
 Particles::~Particles() {
+}
+
+//----------------------------------------------------------------------------------------
+// ReallocateParticles()
+// Update particle arrays and update internal particle count data for new number of
+// particles in this pack. This method does not preserve any existing particle data
+
+void Particles::ReallocateParticles(int new_nprtcl_thispack) {
+  // TODO(GNW): maybe check that ntrack is set correctly. also check about whether
+  // the rank_order below works given that it might have empty ids
+
+  nprtcl_thispack = new_nprtcl_thispack;
+  Kokkos::realloc(prtcl_rdata, nrdata, nprtcl_thispack);
+  Kokkos::realloc(prtcl_idata, nidata, nprtcl_thispack);
 }
 
 //----------------------------------------------------------------------------------------

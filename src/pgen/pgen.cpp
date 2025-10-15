@@ -28,7 +28,8 @@
 #include "radiation/radiation.hpp"
 #include "srcterms/turb_driver.hpp"
 #include "pgen.hpp"
-
+#include "particles/particles.hpp"
+#include "coordinates/cell_locations.hpp"
 
 //----------------------------------------------------------------------------------------
 // default constructor, calls pgen function.
@@ -50,6 +51,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
   user_dt   = pin->GetOrAddBoolean("problem","user_dt",false);
   user_work_in_loop   = pin->GetOrAddBoolean("problem","user_work_in_loop",false);
   user_hist = pin->GetOrAddBoolean("problem","user_hist",false);
+  prestart_file = pin->GetOrAddString("problem","prestart_file","none");
 
   // second argument false since this IS NOT a restart
   CallProblemGenerator(pin, false);
@@ -116,6 +118,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   user_hist = pin->GetOrAddBoolean("problem","user_hist",false);
   user_dt = pin->GetOrAddBoolean("problem","user_dt",false);
   user_work_in_loop = pin->GetOrAddBoolean("problem","user_work_in_loop",false);
+  prestart_file = pin->GetOrAddString("problem","prestart_file","none");
 
   // get spatial dimensions of arrays, including ghost zones
   auto &indcs = pm->pmb_pack->pmesh->mb_indcs;
@@ -569,6 +572,140 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   // second argument true since this IS a restart
   CallProblemGenerator(pin, true);
 
+  // For particle restarts - only load if prestart_file is specified
+  if (pm->pmb_pack->ppart != nullptr && prestart_file != "none") {
+
+    if (global_variable::my_rank == 0) {
+      std::cout << "Starting particle restart... " << std::endl;
+      std::cout << "Loading particle restart: " << prestart_file << std::endl;
+    }
+
+    IOWrapper prestartfile;
+    prestartfile.Open(prestart_file.c_str(), IOWrapper::FileMode::read);
+
+    // check the header (2 x int64_t: magic number and particle count)
+    char *headerdata = new char[8];
+    int64_t magic_number = 0;
+    int64_t number_particles = 0;
+
+    // check header should be int == 42 
+    if (prestartfile.Read_bytes_at(headerdata, 8, 1, 0) != 1) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+                << "Cannot read header byte from particle restart file" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+    std::memcpy(&magic_number, headerdata, 8);
+    if (magic_number != 42) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+                << "Particle restart file magic number is not 42, got " << magic_number << std::endl;
+      exit(EXIT_FAILURE);
+    }
+
+    // read the number of particles
+    if (prestartfile.Read_bytes_at(headerdata, 8, 1, 8) != 1) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+                << "Cannot read number of particles from particle restart file" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+    std::memcpy(&number_particles, headerdata, 8);
+    std::cout << "Found " << number_particles << " particles in restart file" << std::endl;
+    delete[] headerdata;
+    
+    // read the data - gid, tag, x, y, z (all as Real/double)
+    Real *gid_data = new Real[number_particles];
+    Real *tag_data = new Real[number_particles];
+    Real *X_data = new Real[number_particles];
+    Real *Y_data = new Real[number_particles];
+    Real *Z_data = new Real[number_particles];
+
+    std::size_t data_offset = 2 * sizeof(int64_t);  // After header (2 int64_t = 16 bytes)
+
+    // Try reading as new 5-array format first
+    if (
+      (prestartfile.Read_Reals_at(gid_data, number_particles, data_offset) != number_particles) ||
+      (prestartfile.Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real)) != number_particles) ||
+      (prestartfile.Read_Reals_at(X_data, number_particles, data_offset + 2*number_particles*sizeof(Real)) != number_particles) ||
+      (prestartfile.Read_Reals_at(Y_data, number_particles, data_offset + 3*number_particles*sizeof(Real)) != number_particles) ||
+      (prestartfile.Read_Reals_at(Z_data, number_particles, data_offset + 4*number_particles*sizeof(Real)) != number_particles)
+     ) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+                << "Cannot read particle data from particle restart file" << std::endl;
+      exit(EXIT_FAILURE);
+    }
+
+    // print the first 5 particles
+    std::cout << global_variable::my_rank << " " << gid_data[0] << " " << gid_data[1] << " " << gid_data[2] << " " << gid_data[3] << " " << gid_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " " << tag_data[0] << " " << tag_data[1] << " " << tag_data[2] << " " << tag_data[3] << " " << tag_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " " << X_data[0] << " " << X_data[1] << " " << X_data[2] << " " << X_data[3] << " " << X_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " " << Y_data[0] << " " << Y_data[1] << " " << Y_data[2] << " " << Y_data[3] << " " << Y_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " " << Z_data[0] << " " << Z_data[1] << " " << Z_data[2] << " " << Z_data[3] << " " << Z_data[4] << std::endl;
+
+    // figure out how many particles we need
+    int64_t nparticles_thispack = 0;
+    for (int64_t i=0; i<number_particles; i++) {
+      int gid = static_cast<int>(gid_data[i]);
+      for (int m=0; m<pm->pmb_pack->nmb_thispack; ++m) {
+        if (pm->pmb_pack->pmb->mb_gid.h_view(m) == gid) {
+          nparticles_thispack += 1;
+        }
+      }
+    }
+
+    // reallocate space for particles and get relevant pointers
+    pm->pmb_pack->ppart->ReallocateParticles(nparticles_thispack);
+
+    // populate dual array to add particles to device
+    // Order: gid, tag, x, y, z 
+    DualArray2D<Real> part_data("particle_syncdata", nparticles_thispack, 5);
+    int pidx = 0;
+    for (int64_t i=0; i<number_particles; i++) {
+      int gid = static_cast<int>(gid_data[i]);
+      for (int m=0; m<pm->pmb_pack->nmb_thispack; ++m) {
+        if (pm->pmb_pack->pmb->mb_gid.h_view(m) == gid) {
+          part_data.h_view(pidx,0) = gid_data[i];
+          part_data.h_view(pidx,1) = tag_data[i];
+          part_data.h_view(pidx,2) = X_data[i];
+          part_data.h_view(pidx,3) = Y_data[i];
+          part_data.h_view(pidx,4) = Z_data[i];
+          pidx += 1;
+        }
+      }
+    }
+
+    part_data.template modify<HostMemSpace>();
+    part_data.template sync<DevExeSpace>();
+
+    auto &pr = pm->pmb_pack->ppart->prtcl_rdata;
+    auto &pi = pm->pmb_pack->ppart->prtcl_idata;
+
+    // Call helper function to initialize particles
+    InitializeParticlesFromRestart(
+        nparticles_thispack,
+        part_data,
+        pr,
+        pi,
+        pm->pmb_pack->pmesh->multi_d,
+        pm->pmb_pack->pmesh->three_d,
+        pm->pmb_pack->pmb->mb_size.d_view,
+        pm->pmb_pack->pmb->mb_lev.d_view,
+        pm->pmb_pack->gids,
+        pm->pmb_pack->nmb_thispack,
+        pm->pmb_pack->pmesh->mb_indcs,
+        pm->pmb_pack->pmb->mb_bcs.d_view,
+        pm->pmb_pack->ppart->min_radius
+    );
+
+    prestartfile.Close();
+  } else if (pm->pmb_pack->ppart != nullptr) {
+    // Particles exist but no restart file provided - this is an error for restarts
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "Particles are enabled but no particle restart file "
+              << "(prestart_file) is specified in the input file." << std::endl
+              << "For particle restarts, you must provide a particle restart file."
+              << std::endl;
+    exit(EXIT_FAILURE);
+  } // end if restart for particles
+
   // Check that user defined BCs were enrolled if needed
   if (user_bcs) {
     if (user_bcs_func == nullptr) {
@@ -899,4 +1036,124 @@ void ProblemGenerator::CallProblemGenerator(ParameterInput *pin, bool is_restart
   }
 #endif
   return;
+}
+
+//----------------------------------------------------------------------------------------
+// InitializeParticlesFromRestart
+// Helper function for particle restart initialization
+// Separated from constructor to avoid CUDA lambda issues
+
+void ProblemGenerator::InitializeParticlesFromRestart(
+    int64_t nparticles_thispack,
+    const DualArray2D<Real>& part_data,
+    DvceArray2D<Real>& pr,
+    DvceArray2D<int>& pi,
+    bool multi_d,
+    bool three_d,
+    const DvceArray1D<RegionSize>& mbsize,
+    const DvceArray1D<int>& mblev,
+    int gids,
+    int nmb,
+    const RegionIndcs& indcs,
+    const DvceArray2D<BoundaryFlag>& mb_bcs,
+    Real min_rad) {
+  
+  int is = indcs.is;
+  int js = indcs.js;
+  int ks = indcs.ks;
+  int nx1 = indcs.nx1;
+  int nx2 = indcs.nx2;
+  int nx3 = indcs.nx3;
+
+  // Counter for particles with bad PGID values
+  Kokkos::View<int, DevMemSpace> bad_pgid_count("bad_pgid_count");
+  Kokkos::deep_copy(bad_pgid_count, 0);
+
+  // actually initialize the particles
+  par_for("part_init", DevExeSpace(), 0, nparticles_thispack-1,
+  KOKKOS_LAMBDA(int idx) {
+    
+    // Read PGID from input data first
+    int pgid = static_cast<int>(part_data.d_view(idx,0));
+    int m = pgid - gids;
+    
+    // set housekeeping data
+    // part_data order: gid(0), tag(1), x(2), y(3), z(4)
+    pi(PGID,idx) = pgid;
+    pi(PTAG,idx) = static_cast<int>(part_data.d_view(idx,1));
+    pi(PLASTMOVE,idx) = 0;
+    
+    // Safety check: skip particles with out-of-bounds m
+    // This happens when particle PGID doesn't belong to this rank
+    if (m < 0 || m >= nmb) {
+      Kokkos::atomic_fetch_add(&bad_pgid_count(), 1);
+      pi(PLASTMOVE,idx) = -1;  // Mark for deletion
+      return;
+    }
+    
+    pi(PLASTLEVEL,idx) = mblev(m);
+
+    // get particle position to machine precision
+    Real x = part_data.d_view(idx,2);
+    Real y = part_data.d_view(idx,3);
+    Real z = part_data.d_view(idx,4);
+
+    // check boundary below.
+    // if we fail this check, then set LASTMOVE accordingly and do 
+    // not update particle
+
+    // length of MeshBlock in each direction
+    Real lx = (mbsize(m).x1max - mbsize(m).x1min);
+    Real ly = (mbsize(m).x2max - mbsize(m).x2min);
+    Real lz = (mbsize(m).x3max - mbsize(m).x3min);
+
+    // integer offset of particle relative to center of MeshBlock (-1,0,+1)
+    int ix = static_cast<int>((x - mbsize(m).x1min + lx)/lx) - 1;
+    int iy = static_cast<int>((y - mbsize(m).x2min + ly)/ly) - 1;
+    int iz = static_cast<int>((z - mbsize(m).x3min + lz)/lz) - 1;
+
+    bool check_boundary = (
+        mb_bcs(m, BoundaryFace::inner_x3) == BoundaryFlag::user && iz < 0)
+    || ( mb_bcs(m, BoundaryFace::outer_x3) == BoundaryFlag::user && iz > 0)
+    || ( mb_bcs(m, BoundaryFace::inner_x2) == BoundaryFlag::user && iy < 0)
+    || ( mb_bcs(m, BoundaryFace::outer_x2) == BoundaryFlag::user && iy > 0)
+    || ( mb_bcs(m, BoundaryFace::inner_x1) == BoundaryFlag::user && ix < 0)
+    || ( mb_bcs(m, BoundaryFace::outer_x1) == BoundaryFlag::user && ix > 0)
+    || ( sqrt(SQR(x) + SQR(y) + SQR(z)) < min_rad); // check min radius
+
+    if (check_boundary) {
+      pi(PLASTMOVE,idx) = -1;
+      pr(IPX,idx) = x;
+      pr(IPY,idx) = y;
+      pr(IPZ,idx) = z;
+    } else {
+      int ip = (x - mbsize(m).x1min)/mbsize(m).dx1 + is;
+      int jp = js;
+      int kp = ks;
+      if (multi_d) {
+        jp = (y - mbsize(m).x2min)/mbsize(m).dx2 + js;
+      }
+      if (three_d) {
+        kp = (z - mbsize(m).x3min)/mbsize(m).dx3 + ks;
+      }
+
+      // set particle to zone center
+      pr(IPX,idx) = CellCenterX(ip-is, nx1, mbsize(m).x1min,
+                                  mbsize(m).x1max);
+      pr(IPY,idx) = CellCenterX(jp-js, nx2, mbsize(m).x2min,
+                                  mbsize(m).x2max);
+      pr(IPZ,idx) = CellCenterX(kp-ks, nx3, mbsize(m).x3min,
+                                  mbsize(m).x3max);
+    }
+  });
+  
+  // Synchronize to catch errors immediately - CRITICAL for debugging
+  Kokkos::fence();
+  
+  // Check for CUDA errors immediately
+  cudaError_t err = cudaGetLastError();
+  if (err != cudaSuccess) {
+    printf("ERROR: CUDA error in InitializeParticlesFromRestart kernel: %s\n", 
+           cudaGetErrorString(err));
+  }
 }
