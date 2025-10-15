@@ -107,7 +107,11 @@ void ParameterInput::CheckBlockNames() {
     "hydro", "mhd", "ion-neutral", "radiation", "z4c", "z4c_amr",
     "rad_srcterms", "hydro_srcterms", "mhd_srcterms", 
     "turb_driving", "units", 
+<<<<<<< HEAD
     "dens_init", "turb_init", "mag_init", "particles"
+=======
+    "dens_init", "turb_init", "mag_init"
+>>>>>>> 3eef58c11d851a4f504993c377588e3048441d8d
     };
 
   for (auto it1 = block.begin(); it1 != block.end(); ++it1) {
