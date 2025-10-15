@@ -66,6 +66,7 @@ class Particles {
   Real dtnew;
 
   Real min_radius;  // particles that enter within this radius will not be updated
+  int64_t random_seed;  // base random seed for particle random number generation
 
   ParticlesPusher pusher;
 

@@ -15,6 +15,11 @@
 #include "geodesic-grid/spherical_grid.hpp"
 #include "parameter_input.hpp"
 
+// Forward declarations for particle restart function
+struct RegionSize;
+struct RegionIndcs;
+enum class BoundaryFlag;
+
 using ProblemFinalizeFnPtr = void (*)(ParameterInput *pin, Mesh *pm);
 using UserBoundaryFnPtr = void (*)(Mesh* pm);
 using UserSrctermFnPtr = void (*)(Mesh* pm, const Real bdt);
@@ -51,6 +56,9 @@ class ProblemGenerator {
 
   // true if user history outputs are specified
   bool user_hist;
+
+  // name of file containing particle data for restart runs
+  std::string prestart_file;
 
   // vector of SphericalGrid objects for analysis
   std::vector<std::unique_ptr<SphericalGrid>> spherical_grids;
@@ -91,6 +99,22 @@ class ProblemGenerator {
 
   // template for user-specified problem generator
   void UserProblem(ParameterInput *pin, const bool restart);
+
+  // Helper function for particle restart initialization
+  void InitializeParticlesFromRestart(
+      int64_t nparticles_thispack,
+      const DualArray2D<Real>& part_data,
+      DvceArray2D<Real>& pr,
+      DvceArray2D<int>& pi,
+      bool multi_d,
+      bool three_d,
+      const DvceArray1D<RegionSize>& mbsize,
+      const DvceArray1D<int>& mblev,
+      int gids,
+      int nmb,
+      const RegionIndcs& indcs,
+      const DvceArray2D<BoundaryFlag>& mb_bcs,
+      Real min_rad);
 
  private:
   bool single_file_per_rank; // for restart file naming

@@ -25,14 +25,16 @@ namespace particles {
 // constructor, initializes data structures and parameters
 
 Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
-    pmy_pack(ppack),
-    rand_pool64(pmy_pack->gids) {
+    pmy_pack(ppack) {
   // check this is at least a 2D problem
   if (pmy_pack->pmesh->one_d) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
               << "Particle module only works in 2D/3D" <<std::endl;
     std::exit(EXIT_FAILURE);
   }
+
+  // read random seed for particle random number generation
+  random_seed = pin->GetOrAddInteger("particles","random_seed",-1 - pmy_pack->gids);
 
   // read number of particles per cell, and calculate number of particles this pack
   Real ppc = pin->GetOrAddReal("particles","ppc",1.0);
@@ -105,7 +107,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     case ParticleType::lagrangian_mc:
       {
         nrdata = 3;
-        nidata = 4;
+        nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)
         // gid, ptag, lastmove, lastlevel
         // lastmove:
         //  if >= 0 => save parity of current zone stored as (i_isodd,j_isodd,k_isodd) * 8
@@ -118,6 +120,9 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   }
   Kokkos::realloc(prtcl_rdata, nrdata, nprtcl_thispack);
   Kokkos::realloc(prtcl_idata, nidata, nprtcl_thispack);
+
+  // Initialize random number generator pool with seed based on gids
+  rand_pool64 = Kokkos::Random_XorShift64_Pool<>(random_seed);
 
   // allocate boundary object
   min_radius = -1;

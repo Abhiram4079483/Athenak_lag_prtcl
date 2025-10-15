@@ -7,7 +7,6 @@
 //  \brief
 
 #include "athena.hpp"
-#include "globals.hpp"
 #include "mesh/mesh.hpp"
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
@@ -54,7 +53,6 @@ void Particles::PushDrift() {
   auto &pr = prtcl_rdata;
   auto dt_ = pmy_pack->pmesh->dt;
   auto gids = pmy_pack->gids;
-  int nmb = pmy_pack->nmb_thispack;
 
   par_for("part_update",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
@@ -82,11 +80,8 @@ void Particles::PushDrift() {
 void Particles::PushLagrangianMC() {
   auto &indcs = pmy_pack->pmesh->mb_indcs;
   int is = indcs.is;
-  int ie = indcs.ie;
   int js = indcs.js;
-  int je = indcs.je;
   int ks = indcs.ks;
-  int ke = indcs.ke;
   bool &multi_d = pmy_pack->pmesh->multi_d;
   bool &three_d = pmy_pack->pmesh->three_d;
   auto &mbsize = pmy_pack->pmb->mb_size;
@@ -94,7 +89,6 @@ void Particles::PushLagrangianMC() {
   auto &pr = prtcl_rdata;
   auto &gids = pmy_pack->gids;
   auto &mblev = pmy_pack->pmb->mb_lev;
-  int nmb = pmy_pack->nmb_thispack;
 
   auto &u1_ = (pmy_pack->phydro != nullptr)?pmy_pack->phydro->u1:pmy_pack->pmhd->u1;
   auto &uflxidn_ = (pmy_pack->phydro != nullptr)?
@@ -105,12 +99,6 @@ void Particles::PushLagrangianMC() {
 
   auto &rand_pool64_ = rand_pool64;
 
-  printf("DEBUG: PushLagrangianMC starting, gids=%d, nmb=%d, nprtcl=%d\n", gids, nmb, nprtcl_thispack);
-
-  // Counter for particles with bad PGID values
-  Kokkos::View<int, DevMemSpace> bad_pgid_count("bad_pgid_count");
-  Kokkos::deep_copy(bad_pgid_count, 0);
-
   // GNW 2024-JUL-5: Warning, this may not play well with AMR
   par_for("part_update",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
@@ -118,13 +106,6 @@ void Particles::PushLagrangianMC() {
       // only update particles that are not frozen or marked for deletion
 
       int m = pi(PGID,p) - gids;
-      
-      // Safety check: skip particles with out-of-bounds m
-      // This shouldn't happen but prevents crashes during restart
-      if (m < 0 || m >= nmb) {
-        Kokkos::atomic_fetch_add(&bad_pgid_count(), 1);
-        return;
-      }
 
       int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
       int jp = js;
@@ -136,13 +117,6 @@ void Particles::PushLagrangianMC() {
 
       if (three_d) {
         kp = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 + ks;
-      }
-
-      // Safety check: ensure cell indices are within valid bounds
-      // Cell indices should be in range [is:ie, js:je, ks:ke]
-      if (ip < is || ip > ie || jp < js || jp > je || kp < ks || kp > ke) {
-        Kokkos::atomic_fetch_add(&bad_pgid_count(), 1);
-        return;
       }
 
       // get normalized fluxes based on local density
@@ -197,16 +171,6 @@ void Particles::PushLagrangianMC() {
       }
     }
   });
-  
-  // Check how many particles had bad PGID
-  int bad_count_host;
-  Kokkos::deep_copy(bad_count_host, bad_pgid_count);
-  if (bad_count_host > 0) {
-    printf("WARNING: Rank %d had %d particles with bad PGID or cell indices (skipped)\n",
-           global_variable::my_rank, bad_count_host);
-  }
-  
-  printf("DEBUG: PushLagrangianMC completed\n");
 }
 
 //----------------------------------------------------------------------------------------
@@ -225,7 +189,6 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
   bool &multi_d = pmy_pack->pmesh->multi_d;
   bool &three_d = pmy_pack->pmesh->three_d;
   auto &mbsize = pmy_pack->pmb->mb_size;
-  int nmb = pmy_pack->nmb_thispack;
 
   auto &uflxidn_ = (pmy_pack->phydro != nullptr)?
                    pmy_pack->phydro->uflxidnsaved:pmy_pack->pmhd->uflxidnsaved;
