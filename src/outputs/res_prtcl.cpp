@@ -93,8 +93,10 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
 
   fname.assign("prst/");
   fname.append(out_params.file_basename);
-  fname.append(".");
-  fname.append(out_params.file_id);
+  if (!out_params.file_id.empty()) {
+    fname.append(".");
+    fname.append(out_params.file_id);
+  }
   fname.append(".");
   if (out_params.gid >= 0) {
     fname.append(std::to_string(out_params.gid));

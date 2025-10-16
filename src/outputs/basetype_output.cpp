@@ -49,6 +49,7 @@ BaseTypeOutput::BaseTypeOutput(ParameterInput *pin, Mesh *pm, OutputParameters o
       out_params.file_type.compare("log") == 0 ||
       out_params.file_type.compare("trk") == 0 ||
       out_params.file_type.compare("pvtk") == 0 ||
+      out_params.file_type.compare("pbin") == 0 ||
       out_params.file_type.compare("prst") == 0) {return;}
 
   // initialize vector containing number of output MBs per rank

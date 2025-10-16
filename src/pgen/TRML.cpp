@@ -451,15 +451,19 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
       // Get fixed seed for reproducibility - will be offset by MeshBlock ID
       int64_t pos_init_seed = pin->GetOrAddInteger("particles","pos_init_seed",280496);
+      
+      // Get distribution type: false = by mass (default), true = uniform by volume
+      bool uniform_by_volume = pin->GetOrAddBoolean("particles","uniform_by_volume",true);
 
-      // count total mass across the domain
+      // count total mass/volume across the domain
       Real total_mass = 0.0;
+      Real total_volume = 0.0;
       const int nmkji = (pmbp->nmb_thispack)*indcs.nx3*indcs.nx2*indcs.nx1;
       const int nkji = indcs.nx3*indcs.nx2*indcs.nx1;
       const int nji  = indcs.nx2*indcs.nx1;
 
-      Kokkos::parallel_reduce("pgen_mass", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
-      KOKKOS_LAMBDA(const int &idx, Real &total_mass) {
+      Kokkos::parallel_reduce("pgen_mass_vol", Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &total_mass, Real &total_volume) {
         // compute m,k,j,i indices of thread and evaluate
         int m = (idx)/nkji;
         int k = (idx - m*nkji)/nji;
@@ -470,18 +474,22 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
         Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
         total_mass += u0(m,IDN,k,j,i) * vol;
-      }, total_mass);
+        total_volume += vol;
+      }, total_mass, total_volume);
 
       Real total_mass_thispack = total_mass;
+      Real total_volume_thispack = total_volume;
 
   #if MPI_PARALLEL_ENABLED
-      // get total mass over all MPI ranks
+      // get total mass/volume over all MPI ranks
       MPI_Allreduce(MPI_IN_PLACE, &total_mass, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+      MPI_Allreduce(MPI_IN_PLACE, &total_volume, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
   #endif
 
       // get number of particles for this mbpack using MC to deal with fractional particles
       Real target_nparticles = pin->GetOrAddReal("particles","target_count",100000.0);
       Real mass_per_particle = total_mass / target_nparticles;
+      Real volume_per_particle = total_volume / target_nparticles;
 
       // create shared array to hold number of particles per zone
       DualArray2D<int> nparticles_per_zone("partperzone", nmkji,2);
@@ -508,7 +516,17 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         Real rand_val = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);
         
         Real vol = size.d_view(m).dx1*size.d_view(m).dx2*size.d_view(m).dx3;
-        Real nppc = u0(m,IDN,k,j,i) * vol / mass_per_particle;
+        
+        // Calculate number of particles per zone based on distribution type
+        Real nppc;
+        if (uniform_by_volume) {
+          // Uniform distribution: each zone gets same number per unit volume
+          nppc = vol / volume_per_particle;
+        } else {
+          // Mass-weighted distribution: zones get particles proportional to mass
+          nppc = u0(m,IDN,k,j,i) * vol / mass_per_particle;
+        }
+        
         int nparticles = static_cast<int>(nppc);
         nppc = fabs(fmod(nppc, 1.0));
         if (rand_val < nppc) {
@@ -529,11 +547,27 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       nparticles_per_zone.template sync<DevMemSpace>();
 
       // helpful debug statement
-      std::cout << "total mass across domain: " << total_mass
-                <<  ", total mass in pack: " << total_mass_thispack
-                << ", target nparticles: " << target_nparticles
-                << ", nparticles in pack: " << nparticles_thispack
-                << std::endl;
+      if (uniform_by_volume) {
+        if (global_variable::my_rank == 0) {
+          std::cout << "Particle distribution: UNIFORM BY VOLUME" << std::endl;
+        }
+        std::cout << "Rank " << global_variable::my_rank
+                  << ": total volume across domain: " << total_volume
+                  << ", total volume in pack: " << total_volume_thispack
+                  << ", target nparticles: " << target_nparticles
+                  << ", nparticles in pack: " << nparticles_thispack
+                  << std::endl;
+      } else {
+        if (global_variable::my_rank == 0) {
+          std::cout << "Particle distribution: BY MASS (default)" << std::endl;
+        }
+        std::cout << "Rank " << global_variable::my_rank
+                  << ": total mass across domain: " << total_mass
+                  << ", total mass in pack: " << total_mass_thispack
+                  << ", target nparticles: " << target_nparticles
+                  << ", nparticles in pack: " << nparticles_thispack
+                  << std::endl;
+      }
 
       // reallocate space for particles and get relevant pointers
       pmbp->ppart->ReallocateParticles(nparticles_thispack);
@@ -571,12 +605,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         }
       });
     }
-
   }
-
-  
-
-
   return;
 }
 

@@ -1119,24 +1119,26 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     || ( mb_bcs(m, BoundaryFace::outer_x2) == BoundaryFlag::user && iy > 0)
     || ( mb_bcs(m, BoundaryFace::inner_x1) == BoundaryFlag::user && ix < 0)
     || ( mb_bcs(m, BoundaryFace::outer_x1) == BoundaryFlag::user && ix > 0)
-    || ( sqrt(SQR(x) + SQR(y) + SQR(z)) < min_rad); // check min radius
+    || ( sqrt(SQR(x) + SQR(y) + SQR(z)) < min_rad); // check min radius, set to -1 by default
 
-    if (check_boundary) {
+    int ip = (x - mbsize(m).x1min)/mbsize(m).dx1 + is;
+    int jp = js;
+    int kp = ks;
+    if (multi_d) {
+      jp = (y - mbsize(m).x2min)/mbsize(m).dx2 + js;
+    }
+    if (three_d) {
+      kp = (z - mbsize(m).x3min)/mbsize(m).dx3 + ks;
+    }
+    if (check_boundary 
+        || ip < is || ip >= (nx1+is)
+        || jp < js || jp >= (nx2+js)
+        || kp < ks || kp >= (nx3+ks)) {
       pi(PLASTMOVE,idx) = -1;
       pr(IPX,idx) = x;
       pr(IPY,idx) = y;
       pr(IPZ,idx) = z;
     } else {
-      int ip = (x - mbsize(m).x1min)/mbsize(m).dx1 + is;
-      int jp = js;
-      int kp = ks;
-      if (multi_d) {
-        jp = (y - mbsize(m).x2min)/mbsize(m).dx2 + js;
-      }
-      if (three_d) {
-        kp = (z - mbsize(m).x3min)/mbsize(m).dx3 + ks;
-      }
-
       // set particle to zone center
       pr(IPX,idx) = CellCenterX(ip-is, nx1, mbsize(m).x1min,
                                   mbsize(m).x1max);

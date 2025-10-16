@@ -366,6 +366,9 @@ class ParticleVTKOutput : public BaseTypeOutput {
   int npout_total;
   HostArray2D<Real> outpart_rdata;
   HostArray2D<int>  outpart_idata;
+  // Grid data at particle locations (for visualization)
+  HostArray2D<Real> outpart_griddata;  // density, temp, vel, B-field
+  int ngriddata;  // number of grid data fields per particle
 };
 
 //----------------------------------------------------------------------------------------
@@ -382,6 +385,28 @@ class ParticleRestartOutput : public BaseTypeOutput {
   int npout_total;
   HostArray2D<Real> outpart_rdata;
   HostArray2D<int>  outpart_idata;
+};
+
+//----------------------------------------------------------------------------------------
+//! \class ParticleBinaryOutput
+//  \brief derived BaseTypeOutput class for particle data with grid quantities in binary format
+
+class ParticleBinaryOutput : public BaseTypeOutput {
+ public:
+  ParticleBinaryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  void LoadOutputData(Mesh *pm) override;
+  void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
+ protected:
+  int npout_thisrank;
+  int npout_total;
+  HostArray2D<Real> outpart_rdata;
+  HostArray2D<int>  outpart_idata;
+  HostArray2D<Real> outpart_griddata;  // grid data at particle locations
+  int ngriddata;  // number of grid data fields per particle
+  std::vector<std::string> var_names;  // names of grid variables
+  
+ private:
+  void ParseVariableSpec(ParameterInput *pin, Mesh *pm);
 };
 
 //----------------------------------------------------------------------------------------

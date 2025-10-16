@@ -13,8 +13,6 @@
 #include "driver/driver.hpp"
 #include "particles.hpp"
 
-#include <Kokkos_Random.hpp>
-
 namespace particles {
 //----------------------------------------------------------------------------------------
 //! \fn  void Particles::ParticlesPush
@@ -97,7 +95,6 @@ void Particles::PushLagrangianMC() {
   auto &flx2_ = uflxidn_.x2f;
   auto &flx3_ = uflxidn_.x3f;
 
-  auto &rand_pool64_ = rand_pool64;
   int ncycle = pmy_pack->pmesh->ncycle;
   int64_t rseed = random_seed;  // Capture random_seed to avoid implicit 'this' capture
 
@@ -144,9 +141,13 @@ void Particles::PushLagrangianMC() {
       // Using large primes to avoid correlations: 7919 and 104729
       int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed;
       
-      // Use Kokkos random generator with deterministic seed
-      Kokkos::Random_XorShift64_Pool<>::generator_type gen(det_seed);
-      Real rand = gen.frand();
+      // Hash-based pseudo-random number generation (splitmix64 algorithm)
+      // Fast, stateless, device-compatible alternative to Kokkos random pool
+      uint64_t z = static_cast<uint64_t>(det_seed);
+      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+      z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+      z = z ^ (z >> 31);
+      Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);
 
       // save refinement level of current zone
       pi(PLASTLEVEL,p) = mblev.d_view(m);
@@ -202,7 +203,6 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
   auto &flx2_ = uflxidn_.x2f;
   auto &flx3_ = uflxidn_.x3f;
 
-  auto &rand_pool64_ = rand_pool64;
   int ncycle = pmy_pack->pmesh->ncycle;
   int64_t rseed = random_seed;  // Capture random_seed to avoid implicit 'this' capture
 
@@ -350,9 +350,13 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
         // Add 1 to differentiate from the seed used in PushLagrangianMC
         int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed + 1;
         
-        // Use Kokkos random generator with deterministic seed
-        Kokkos::Random_XorShift64_Pool<>::generator_type gen(det_seed);
-        Real rand = gen.frand();
+        // Hash-based pseudo-random number generation (splitmix64 algorithm)
+        // Fast, stateless, device-compatible alternative to Kokkos random pool
+        uint64_t z = static_cast<uint64_t>(det_seed);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+        z = z ^ (z >> 31);
+        Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);
 
         int target_zone = 4;
         if (rand < flx1) {
