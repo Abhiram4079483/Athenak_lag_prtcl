@@ -52,6 +52,15 @@ void ParticleBinaryOutput::ParseVariableSpec(ParameterInput *pin, Mesh *pm) {
   bool is_mhd = (pm->pmb_pack->pmhd != nullptr);
   std::string variable = out_params.variable;
   
+  // Trim whitespace from variable string
+  variable.erase(0, variable.find_first_not_of(" \t"));
+  variable.erase(variable.find_last_not_of(" \t") + 1);
+  
+  // Debug: print the detected variable
+  if (global_variable::my_rank == 0) {
+    std::cout << "Particle binary output: detected variable = '" << variable << "'" << std::endl;
+  }
+  
   var_names.clear();
   
   // Check for predefined variable sets
@@ -92,9 +101,12 @@ void ParticleBinaryOutput::ParseVariableSpec(ParameterInput *pin, Mesh *pm) {
     var_names.push_back("pres");
     var_names.push_back("temp");
   } else if (variable.compare("prtcl_default") == 0 || variable.empty()) {
-    // Default: density, eint/temp, B-field (if MHD)
+    // Default: density, eint/temp, velocities, B-field (if MHD)
     var_names.push_back("dens");
     var_names.push_back("eint_or_temp");
+    var_names.push_back("velx");
+    var_names.push_back("vely");
+    var_names.push_back("velz");
     if (is_mhd) {
       var_names.push_back("bx");
       var_names.push_back("by");
@@ -323,7 +335,9 @@ void ParticleBinaryOutput::LoadOutputData(Mesh *pm) {
 //!     - int64_t ncycle            (cycle number)
 //!     - char[16] var_names[ngriddata]  (variable names, 16 chars each, null-padded)
 //!  2. Particle real data (nrdata arrays of nprtcl doubles each):
-//!     - x, y, z positions + velocities (for Lagrangian tracers)
+//!     - x, y, z positions (for all particles)
+//!     - vx, vy, vz velocities (for cosmic rays, nrdata=6)
+//!     - interpolated velocities (for Lagrangian MC, if requested in grid variables)
 //!  3. Particle integer data (nidata arrays of nprtcl int32_t each):
 //!     - gid, tag, etc.
 //!  4. Grid data at particle locations (ngriddata arrays of nprtcl doubles each):
@@ -417,7 +431,7 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   double *rdata = new double[npout_thisrank];
   int32_t *idata = new int32_t[npout_thisrank];
 
-  // Write particle real data (positions and velocities for Lagrangian tracers)
+  // Write particle real data (positions and stored velocities from prtcl_rdata)
   for (int n=0; n<pp->nrdata; ++n) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_rdata(n,p));
