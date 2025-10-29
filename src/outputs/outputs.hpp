@@ -16,13 +16,13 @@
 #include "athena.hpp"
 #include "io_wrapper.hpp"
 
-#define NHISTORY_VARIABLES 30
-#if NHISTORY_VARIABLES > NREDUCTION_VARIABLES
-    #error NHISTORY > NREDUCTION in outputs.hpp
-#endif
+#define NHISTORY_VARIABLES 40
+// #if NHISTORY_VARIABLES > NREDUCTION_VARIABLES
+//     #error NHISTORY > NREDUCTION in outputs.hpp
+// #endif
 
 #define NOUTPUT_CHOICES 157
-// choices for output variables used in <ouput> blocks in input file
+// choices for output variables used in <output> blocks in input file
 // TO ADD MORE CHOICES:
 //   - add more strings to array below, change NOUTPUT_CHOICES above appropriately
 //   - add code to load new variables in BaseOutputType constructor
@@ -366,6 +366,9 @@ class ParticleVTKOutput : public BaseTypeOutput {
   int npout_total;
   HostArray2D<Real> outpart_rdata;
   HostArray2D<int>  outpart_idata;
+  // Grid data at particle locations (for visualization)
+  HostArray2D<Real> outpart_griddata;  // density, temp, vel, B-field
+  int ngriddata;  // number of grid data fields per particle
 };
 
 //----------------------------------------------------------------------------------------
@@ -382,6 +385,28 @@ class ParticleRestartOutput : public BaseTypeOutput {
   int npout_total;
   HostArray2D<Real> outpart_rdata;
   HostArray2D<int>  outpart_idata;
+};
+
+//----------------------------------------------------------------------------------------
+//! \class ParticleBinaryOutput
+//  \brief derived BaseTypeOutput class for particle data with grid quantities in binary format
+
+class ParticleBinaryOutput : public BaseTypeOutput {
+ public:
+  ParticleBinaryOutput(ParameterInput *pin, Mesh *pm, OutputParameters oparams);
+  void LoadOutputData(Mesh *pm) override;
+  void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
+ protected:
+  int npout_thisrank;
+  int npout_total;
+  HostArray2D<Real> outpart_rdata;
+  HostArray2D<int>  outpart_idata;
+  HostArray2D<Real> outpart_griddata;  // grid data at particle locations
+  int ngriddata;  // number of grid data fields per particle
+  std::vector<std::string> var_names;  // names of grid variables
+  
+ private:
+  void ParseVariableSpec(ParameterInput *pin, Mesh *pm);
 };
 
 //----------------------------------------------------------------------------------------

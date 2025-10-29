@@ -127,8 +127,7 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
       || ( mb_bcs.d_view(m, BoundaryFace::outer_x2) == BoundaryFlag::user && iy > 0)
       || ( mb_bcs.d_view(m, BoundaryFace::inner_x1) == BoundaryFlag::user && ix < 0)
       || ( mb_bcs.d_view(m, BoundaryFace::outer_x1) == BoundaryFlag::user && ix > 0)
-      || (SQR(x1) + SQR(x2) + SQR(x3) < SQR(min_rad)
-                            );
+      || ( sqrt(SQR(x1) + SQR(x2) + SQR(x3)) < min_rad ); // check min radius, set to -1 by default
 
       if (check_boundary) {
         pi(PLASTMOVE,p) = -1;
