@@ -154,17 +154,24 @@ dt_wall     = 3600          # wall-time interval between outputs
 
 <output5>
 file_type  = bin            # Binary data dump
+slice_x1   = 0.0            # slice in X1 plane
+id         = slice_x1       # output id tag
+variable   = hydro_w        # variables to be output
+dt         = 0.05           # time increment between outputs
+
+<output6>
+file_type  = bin            # Binary data dump
 slice_x2   = 0.0            # slice in X2 plane
 id         = slice_x2       # output id tag
 variable   = hydro_w        # variables to be output
 dt         = 0.05           # time increment between outputs
 
-<output6> # particle binary output
+<output7>
 file_type   = pbin          # Particle binary data dump
 variable    = hydro_w       # variables to be output
 dt          = 0.05          # time increment between outputs
 
-<output7> # particle restart output
+<output8> # particle restart output
 file_type   = prst          # Particle restart binary format
 dcycle      = 300000        # cycle increment between outputs
 dt_wall     = 3600          # wall-time interval between outputs
