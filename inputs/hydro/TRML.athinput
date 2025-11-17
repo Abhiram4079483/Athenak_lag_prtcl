@@ -123,31 +123,48 @@ ft_uppzlim             = 0.8   # upper z-limit on gas for which we are frame-tra
 # ft_use_lowzlim       = true  # use lower z-limit on gas for which we are frame-tracking
 # ft_lowzlim           = 0.1   # lower z-limit on gas for which we are frame-tracking
 
+# prestart_file = no_rst/prst/TRML.00004.prtclrst # prestart file
+
+<particles>
+particle_type = lagrangian_mc # cosmic_ray or lagrangian_mc
+target_count  = 100000 # target number of particles
+pusher = lagrangian_mc # drift, boris, or lagrangian_mc
+
 <output1>
-file_type   = log        # diagnostic data
-dcycle      = 1         # cycle increment between outputs
+file_type   = log           # diagnostic data
+dcycle      = 1             # cycle increment between outputs
 
 <output2>
-file_type   = hst        # history data dump
-data_format = %12.15e     # Optional data format string
-dt          = 0.005       # time increment between outputs
-#dcycle      = 1          # cycle increment between outputs
+file_type   = hst           # history data dump
+data_format = %12.15e       # Optional data format string
+dt          = 0.005         # time increment between outputs
+#dcycle      = 1            # cycle increment between outputs
 
 <output3>
-file_type   = bin        # binary data dump
-variable    = hydro_w    # variables to be output
-# dcycle      = 100          # cycle increment between outputs
-dt          = 0.5       # time increment between outputs
+file_type   = bin           # binary data dump
+variable    = hydro_w       # variables to be output
+# dcycle      = 100         # cycle increment between outputs
+dt          = 0.5           # time increment between outputs
 
 <output4>
-file_type   = rst        # restart data dump
+file_type   = rst           # restart data dump
 # dt        = 27.977904
-dcycle      = 300000       # cycle increment between outputs
-dt_wall     = 3600       # wall-time interval between outputs
+dcycle      = 300000        # cycle increment between outputs
+dt_wall     = 3600          # wall-time interval between outputs
 
 <output5>
 file_type  = bin            # Binary data dump
 slice_x2   = 0.0            # slice in X2 plane
 id         = slice_x2       # output id tag
 variable   = hydro_w        # variables to be output
-dt         = 0.05      # time increment between outputs
+dt         = 0.05           # time increment between outputs
+
+<output6> # particle binary output
+file_type   = pbin          # Particle binary data dump
+variable    = hydro_w       # variables to be output
+dt          = 0.05          # time increment between outputs
+
+<output7> # particle restart output
+file_type   = prst          # Particle restart binary format
+dcycle      = 300000        # cycle increment between outputs
+dt_wall     = 3600          # wall-time interval between outputs
