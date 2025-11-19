@@ -611,22 +611,24 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     std::cout << "Found " << number_particles << " particles in restart file" << std::endl;
     delete[] headerdata;
     
-    // read the data - gid, tag, x, y, z (all as Real/double)
+    // read the data - gid, tag, plastmove, x, y, z (all as Real/double)
     Real *gid_data = new Real[number_particles];
     Real *tag_data = new Real[number_particles];
+    Real *plastmove_data = new Real[number_particles];
     Real *X_data = new Real[number_particles];
     Real *Y_data = new Real[number_particles];
     Real *Z_data = new Real[number_particles];
 
     std::size_t data_offset = 2 * sizeof(int64_t);  // After header (2 int64_t = 16 bytes)
 
-    // Try reading as new 5-array format first
+    // Try reading as new 6-array format (with PLASTMOVE)
     if (
       (prestartfile.Read_Reals_at(gid_data, number_particles, data_offset) != number_particles) ||
       (prestartfile.Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(X_data, number_particles, data_offset + 2*number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(Y_data, number_particles, data_offset + 3*number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(Z_data, number_particles, data_offset + 4*number_particles*sizeof(Real)) != number_particles)
+      (prestartfile.Read_Reals_at(plastmove_data, number_particles, data_offset + 2*number_particles*sizeof(Real)) != number_particles) ||
+      (prestartfile.Read_Reals_at(X_data, number_particles, data_offset + 3*number_particles*sizeof(Real)) != number_particles) ||
+      (prestartfile.Read_Reals_at(Y_data, number_particles, data_offset + 4*number_particles*sizeof(Real)) != number_particles) ||
+      (prestartfile.Read_Reals_at(Z_data, number_particles, data_offset + 5*number_particles*sizeof(Real)) != number_particles)
      ) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
                 << "Cannot read particle data from particle restart file" << std::endl;
@@ -634,11 +636,12 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     }
 
     // print the first 5 particles
-    std::cout << global_variable::my_rank << " " << gid_data[0] << " " << gid_data[1] << " " << gid_data[2] << " " << gid_data[3] << " " << gid_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " " << tag_data[0] << " " << tag_data[1] << " " << tag_data[2] << " " << tag_data[3] << " " << tag_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " " << X_data[0] << " " << X_data[1] << " " << X_data[2] << " " << X_data[3] << " " << X_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " " << Y_data[0] << " " << Y_data[1] << " " << Y_data[2] << " " << Y_data[3] << " " << Y_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " " << Z_data[0] << " " << Z_data[1] << " " << Z_data[2] << " " << Z_data[3] << " " << Z_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " GID: " << gid_data[0] << " " << gid_data[1] << " " << gid_data[2] << " " << gid_data[3] << " " << gid_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " TAG: " << tag_data[0] << " " << tag_data[1] << " " << tag_data[2] << " " << tag_data[3] << " " << tag_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " PLASTMOVE: " << plastmove_data[0] << " " << plastmove_data[1] << " " << plastmove_data[2] << " " << plastmove_data[3] << " " << plastmove_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " X: " << X_data[0] << " " << X_data[1] << " " << X_data[2] << " " << X_data[3] << " " << X_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " Y: " << Y_data[0] << " " << Y_data[1] << " " << Y_data[2] << " " << Y_data[3] << " " << Y_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " Z: " << Z_data[0] << " " << Z_data[1] << " " << Z_data[2] << " " << Z_data[3] << " " << Z_data[4] << std::endl;
 
     // figure out how many particles we need
     int64_t nparticles_thispack = 0;
@@ -655,8 +658,8 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     pm->pmb_pack->ppart->ReallocateParticles(nparticles_thispack);
 
     // populate dual array to add particles to device
-    // Order: gid, tag, x, y, z 
-    DualArray2D<Real> part_data("particle_syncdata", nparticles_thispack, 5);
+    // Order: gid, tag, plastmove, x, y, z 
+    DualArray2D<Real> part_data("particle_syncdata", nparticles_thispack, 6);
     int pidx = 0;
     for (int64_t i=0; i<number_particles; i++) {
       int gid = static_cast<int>(gid_data[i]);
@@ -664,9 +667,10 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         if (pm->pmb_pack->pmb->mb_gid.h_view(m) == gid) {
           part_data.h_view(pidx,0) = gid_data[i];
           part_data.h_view(pidx,1) = tag_data[i];
-          part_data.h_view(pidx,2) = X_data[i];
-          part_data.h_view(pidx,3) = Y_data[i];
-          part_data.h_view(pidx,4) = Z_data[i];
+          part_data.h_view(pidx,2) = plastmove_data[i];  // Preserve frozen/deleted status
+          part_data.h_view(pidx,3) = X_data[i];
+          part_data.h_view(pidx,4) = Y_data[i];
+          part_data.h_view(pidx,5) = Z_data[i];
           pidx += 1;
         }
       }
@@ -1078,10 +1082,10 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     int m = pgid - gids;
     
     // set housekeeping data
-    // part_data order: gid(0), tag(1), x(2), y(3), z(4)
+    // part_data order: gid(0), tag(1), plastmove(2), x(3), y(4), z(5)
     pi(PGID,idx) = pgid;
     pi(PTAG,idx) = static_cast<int>(part_data.d_view(idx,1));
-    pi(PLASTMOVE,idx) = 0;
+    pi(PLASTMOVE,idx) = static_cast<int>(part_data.d_view(idx,2));  // Restore frozen/deleted status
     
     // Safety check: skip particles with out-of-bounds m
     // This happens when particle PGID doesn't belong to this rank
@@ -1094,9 +1098,9 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     pi(PLASTLEVEL,idx) = mblev(m);
 
     // get particle position to machine precision
-    Real x = part_data.d_view(idx,2);
-    Real y = part_data.d_view(idx,3);
-    Real z = part_data.d_view(idx,4);
+    Real x = part_data.d_view(idx,3);
+    Real y = part_data.d_view(idx,4);
+    Real z = part_data.d_view(idx,5);
 
     // check boundary below.
     // if we fail this check, then set LASTMOVE accordingly and do 
@@ -1148,14 +1152,4 @@ void ProblemGenerator::InitializeParticlesFromRestart(
                                   mbsize(m).x3max);
     }
   });
-  
-  // Synchronize to catch errors immediately - CRITICAL for debugging
-  Kokkos::fence();
-  
-  // Check for CUDA errors immediately
-  cudaError_t err = cudaGetLastError();
-  if (err != cudaSuccess) {
-    printf("ERROR: CUDA error in InitializeParticlesFromRestart kernel: %s\n", 
-           cudaGetErrorString(err));
-  }
 }

@@ -7,12 +7,13 @@
 //! \brief writes particle restart data in binary format.
 //! Binary format consists of:
 //!   - Header: 2 int64_t values (magic number 42, total particle count)
-//!   - Data: 5 double/Real arrays (all as Real/double to avoid type issues)
-//!     - gid[nparticles]   : MeshBlock global ID (double)
-//!     - tag[nparticles]   : Particle tag (double)
-//!     - x[nparticles]     : X position (double)
-//!     - y[nparticles]     : Y position (double)
-//!     - z[nparticles]     : Z position (double)
+//!   - Data: 6 double/Real arrays (all as Real/double to avoid type issues)
+//!     - gid[nparticles]      : MeshBlock global ID (double)
+//!     - tag[nparticles]      : Particle tag (double)
+//!     - plastmove[nparticles]: Last move status (double, -1 = frozen/deleted)
+//!     - x[nparticles]        : X position (double)
+//!     - y[nparticles]        : Y position (double)
+//!     - z[nparticles]        : Z position (double)
 //! Note: Random seeds are NOT stored - they are computed deterministically from tag+ncycle
 //! Data over multiple MeshBlocks and MPI ranks is written to a single file using MPI-IO.
 
@@ -77,11 +78,12 @@ void ParticleRestartOutput::LoadOutputData(Mesh *pm) {
 //!     - Magic number (42) for format identification
 //!     - Total number of particles across all ranks
 //!  2. Data arrays (all as double/Real):
-//!     - gid[nparticles]   : MeshBlock global ID for each particle (double)
-//!     - tag[nparticles]   : Particle tag (double)
-//!     - x[nparticles]     : X position (double)
-//!     - y[nparticles]     : Y position (double)
-//!     - z[nparticles]     : Z position (double)
+//!     - gid[nparticles]      : MeshBlock global ID for each particle (double)
+//!     - tag[nparticles]      : Particle tag (double)
+//!     - plastmove[nparticles]: Last move status (double, -1 = frozen/deleted)
+//!     - x[nparticles]        : X position (double)
+//!     - y[nparticles]        : Y position (double)
+//!     - z[nparticles]        : Z position (double)
 //!  Note: Random seeds are NOT stored - computed from tag + ncycle
 
 void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
@@ -190,6 +192,36 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
             != nremain) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
             << std::endl << "TAG data not written correctly to particle restart file"
+            << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+    }
+    header_offset += pm->nprtcl_total*real_datasize;
+  }
+
+  // Write PLASTMOVE data (as double) - preserves frozen/deleted particle status
+  {
+    for (int p=0; p<npout_thisrank; ++p) {
+      rdata[p] = static_cast<double>(outpart_idata(PLASTMOVE,p));
+    }
+    
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
+    
+    if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double")
+          != npout_min) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+          << std::endl << "PLASTMOVE data not written correctly to particle restart file"
+          << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    
+    myoffset += real_datasize*npout_min;
+    int nremain = npout_thisrank - npout_min;
+    if (nremain > 0) {
+      if (partfile.Write_any_type_at(&(rdata[npout_min]), nremain, myoffset, "double")
+            != nremain) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+            << std::endl << "PLASTMOVE data not written correctly to particle restart file"
             << std::endl;
         std::exit(EXIT_FAILURE);
       }

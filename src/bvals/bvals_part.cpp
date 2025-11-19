@@ -86,6 +86,7 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
   // support for user boundary conditions like for gr torus
   auto &mb_bcs = pmy_part->pmy_pack->pmb->mb_bcs;
   const Real &min_rad = pmy_part->min_radius;
+  int nmb = pmy_part->pmy_pack->nmb_thispack;
 
   Kokkos::realloc(sendlist, static_cast<int>(npart));
   par_for("part_update",DevExeSpace(),0,(npart-1), KOKKOS_LAMBDA(const int p) {
@@ -96,6 +97,13 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
     } else {
       // do regular boundary search and update
       int m = pi(PGID,p) - gids;
+      
+      // Bounds check: ensure m is valid for this rank
+      if (m < 0 || m >= nmb) {
+        pi(PLASTMOVE,p) = -1;  // Mark as frozen
+        return;
+      }
+      
       int mylevel = mblev.d_view(m);
       Real x1 = pr(IPX,p);
       Real x2 = pr(IPY,p);
