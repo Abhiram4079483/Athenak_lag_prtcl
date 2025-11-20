@@ -384,6 +384,23 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       // parameter to scale the initial magnetic field according to the compression ratio
       bool B_dens_ratio = pin->GetOrAddBoolean("problem", "B_dens_ratio", false); 
       Real alpha_magdens = ptrml->alpha_magdens;  // power-law index for B-field scaling with density profile in cold gas
+      
+      // Print MHD initialization parameters
+      if (global_variable::my_rank == 0) {
+        std::cout << std::setprecision(16);
+        std::cout << "MHD Initialization Parameters:\n";
+        std::cout << "  plasma_beta = " << plasma_beta << "\n";
+        std::cout << "  B_direction = " << B_direction << " (0=x, 1=y, 2=z)\n";
+        std::cout << "  B_z_thickness = " << B_z_thickness << "\n";
+        std::cout << "  B_use_z_boundlim = " << (B_use_z_boundlim ? "true" : "false") << "\n";
+        if (B_use_z_boundlim) {
+          std::cout << "  B_z_lowboundary = " << B_z_lowboundary << "\n";
+          std::cout << "  B_z_uppboundary = " << B_z_uppboundary << "\n";
+        }
+        std::cout << "  B_dens_ratio = " << (B_dens_ratio ? "true" : "false") << "\n";
+        std::cout << "  alpha_magdens = " << alpha_magdens << "\n";
+      }
+      
       par_for("pgen_set_bfield", DevExeSpace(),0,nmb1,ks,ke,js,je,is,ie,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
         Real &x3min = size.d_view(m).x3min;

@@ -51,7 +51,6 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
   user_dt   = pin->GetOrAddBoolean("problem","user_dt",false);
   user_work_in_loop   = pin->GetOrAddBoolean("problem","user_work_in_loop",false);
   user_hist = pin->GetOrAddBoolean("problem","user_hist",false);
-  prestart_file = pin->GetOrAddString("problem","prestart_file","none");
 
   // second argument false since this IS NOT a restart
   CallProblemGenerator(pin, false);
@@ -103,7 +102,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
 // and any data necessary for restart runs to continue correctly.
 
 ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resfile,
-                                   bool single_file_per_rank) :
+                                   bool single_file_per_rank, IOWrapper *prestartfile) :
     user_bcs(false),
     user_srcs(false),
     user_hist(false),
@@ -118,7 +117,6 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   user_hist = pin->GetOrAddBoolean("problem","user_hist",false);
   user_dt = pin->GetOrAddBoolean("problem","user_dt",false);
   user_work_in_loop = pin->GetOrAddBoolean("problem","user_work_in_loop",false);
-  prestart_file = pin->GetOrAddString("problem","prestart_file","none");
 
   // get spatial dimensions of arrays, including ghost zones
   auto &indcs = pm->pmb_pack->pmesh->mb_indcs;
@@ -572,16 +570,19 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   // second argument true since this IS a restart
   CallProblemGenerator(pin, true);
 
-  // For particle restarts - only load if prestart_file is specified
-  if (pm->pmb_pack->ppart != nullptr && prestart_file != "none") {
+  // For particle restarts - prestartfile must be provided
+  if (pm->pmb_pack->ppart != nullptr) {
+    if (prestartfile == nullptr) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "Particles are enabled but no particle restart file "
+                << "is specified." << std::endl
+                << "Use -p <file> command line option." << std::endl;
+      exit(EXIT_FAILURE);
+    }
 
     if (global_variable::my_rank == 0) {
       std::cout << "Starting particle restart... " << std::endl;
-      std::cout << "Loading particle restart: " << prestart_file << std::endl;
     }
-
-    IOWrapper prestartfile;
-    prestartfile.Open(prestart_file.c_str(), IOWrapper::FileMode::read);
 
     // check the header (2 x int64_t: magic number and particle count)
     char *headerdata = new char[8];
@@ -589,7 +590,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     int64_t number_particles = 0;
 
     // check header should be int == 42 
-    if (prestartfile.Read_bytes_at(headerdata, 8, 1, 0) != 1) {
+    if (prestartfile->Read_bytes_at(headerdata, 8, 1, 0, single_file_per_rank) != 1) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
                 << "Cannot read header byte from particle restart file" << std::endl;
       exit(EXIT_FAILURE);
@@ -602,7 +603,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     }
 
     // read the number of particles
-    if (prestartfile.Read_bytes_at(headerdata, 8, 1, 8) != 1) {
+    if (prestartfile->Read_bytes_at(headerdata, 8, 1, 8, single_file_per_rank) != 1) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
                 << "Cannot read number of particles from particle restart file" << std::endl;
       exit(EXIT_FAILURE);
@@ -623,12 +624,12 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
 
     // Try reading as new 6-array format (with PLASTMOVE)
     if (
-      (prestartfile.Read_Reals_at(gid_data, number_particles, data_offset) != number_particles) ||
-      (prestartfile.Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(plastmove_data, number_particles, data_offset + 2*number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(X_data, number_particles, data_offset + 3*number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(Y_data, number_particles, data_offset + 4*number_particles*sizeof(Real)) != number_particles) ||
-      (prestartfile.Read_Reals_at(Z_data, number_particles, data_offset + 5*number_particles*sizeof(Real)) != number_particles)
+      (prestartfile->Read_Reals_at(gid_data, number_particles, data_offset, single_file_per_rank) != number_particles) ||
+      (prestartfile->Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
+      (prestartfile->Read_Reals_at(plastmove_data, number_particles, data_offset + 2*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
+      (prestartfile->Read_Reals_at(X_data, number_particles, data_offset + 3*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
+      (prestartfile->Read_Reals_at(Y_data, number_particles, data_offset + 4*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
+      (prestartfile->Read_Reals_at(Z_data, number_particles, data_offset + 5*number_particles*sizeof(Real), single_file_per_rank) != number_particles)
      ) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
                 << "Cannot read particle data from particle restart file" << std::endl;
@@ -698,16 +699,6 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         pm->pmb_pack->pmb->mb_bcs.d_view,
         pm->pmb_pack->ppart->min_radius
     );
-
-    prestartfile.Close();
-  } else if (pm->pmb_pack->ppart != nullptr) {
-    // Particles exist but no restart file provided - this is an error for restarts
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-              << std::endl << "Particles are enabled but no particle restart file "
-              << "(prestart_file) is specified in the input file." << std::endl
-              << "For particle restarts, you must provide a particle restart file."
-              << std::endl;
-    exit(EXIT_FAILURE);
   } // end if restart for particles
 
   // Check that user defined BCs were enrolled if needed
