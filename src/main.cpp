@@ -58,11 +58,12 @@
 //! \brief Athena main program
 
 int main(int argc, char *argv[]) {
-  std::string input_file, restart_file, run_dir;
+  std::string input_file, restart_file, prestart_file, run_dir;
   bool iarg_flag = false;  // set to true if -i <file> argument is on cmdline
   bool marg_flag = false;  // set to true if -m        argument is on cmdline
   bool narg_flag = false;  // set to true if -n        argument is on cmdline
   bool  res_flag = false;  // set to true if -r <file> argument is on cmdline
+  bool pres_flag = false;  // set to true if -p <file> argument is on cmdline
   Real wtlim = 0;
 
   //--- Step 1. --------------------------------------------------------------------------
@@ -127,6 +128,7 @@ int main(int argc, char *argv[]) {
     if (*argv[i] == '-'  && *(argv[i]+1) != '\0' && *(argv[i]+2) == '\0') {
       // check that command line options that require arguments actually have them:
       char opt_letter = *(argv[i]+1);
+      
       switch(opt_letter) {
         case 'c':
         case 'h':
@@ -159,6 +161,10 @@ int main(int argc, char *argv[]) {
           restart_file.assign(argv[++i]);
           res_flag = true;
           break;
+        case 'p':                      // -p <particle_restart_file>
+          prestart_file.assign(argv[++i]);
+          pres_flag = true;
+          break;
         case 'd':                      // -d <run_directory>
           run_dir.assign(argv[++i]);
           break;
@@ -190,6 +196,7 @@ int main(int argc, char *argv[]) {
             std::cout << "Options:" << std::endl;
             std::cout << "  -i <file>       specify input file [athinput]\n";
             std::cout << "  -r <file>       restart with this file\n";
+            std::cout << "  -p <file>       specify particle restart file\n";
             std::cout << "  -d <directory>  specify run dir [current dir]\n";
             std::cout << "  -n              parse input file and quit\n";
             std::cout << "  -c              show configuration and quit\n";
@@ -321,12 +328,49 @@ int main(int argc, char *argv[]) {
     // set ICs using ProblemGenerator constructor for new runs
     pmesh->pgen = std::make_unique<ProblemGenerator>(pinput, pmesh);
   } else {
+    // Handle particle restart file if specified
+    IOWrapper prestartfile;
+    if (pres_flag) {
+      // Use same single_file_per_rank flag as regular restart
+      // If enabled, modify the path for the current rank
+      if (single_file_per_rank) {
+        size_t prank_pos = prestart_file.find("/rank_");
+        if (prank_pos == std::string::npos) {
+          // Need to insert rank directory into path
+          size_t last_slash = prestart_file.rfind('/');
+          std::string base_dir = prestart_file.substr(0, last_slash);
+          std::string file_name = prestart_file.substr(last_slash + 1);
+          char rank_dir[20];
+          std::snprintf(rank_dir, sizeof(rank_dir), "rank_%08d", global_variable::my_rank);
+          prestart_file = base_dir + "/" + rank_dir + "/" + file_name;
+        } else {
+          // Path already contains rank directory pattern, modify for current rank
+          size_t last_slash = prestart_file.rfind('/');
+          std::string base_dir = prestart_file.substr(0, prank_pos);
+          std::string file_name = prestart_file.substr(last_slash + 1);
+          char rank_dir[20];
+          std::snprintf(rank_dir, sizeof(rank_dir), "rank_%08d", global_variable::my_rank);
+          prestart_file = base_dir + "/" + rank_dir + "/" + file_name;
+        }
+      }
+      
+      // Open particle restart file
+      prestartfile.Open(prestart_file.c_str(), IOWrapper::FileMode::read, single_file_per_rank);
+      if (global_variable::my_rank == 0) {
+        std::cout << "Loading particle restart: " << prestart_file << std::endl;
+      }
+    }
+    
     // read ICs from restart file using ProblemGenerator constructor for restarts
     pmesh->pgen = std::make_unique<ProblemGenerator>(pinput,
                                                      pmesh,
                                                      restartfile,
-                                                     single_file_per_rank);
+                                                     single_file_per_rank,
+                                                     pres_flag ? &prestartfile : nullptr);
     restartfile.Close(single_file_per_rank);
+    if (pres_flag) {
+      prestartfile.Close(single_file_per_rank);
+    }
   }
   pmesh->FinalizeParticleDataStructures(pinput);
 

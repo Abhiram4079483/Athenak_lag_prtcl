@@ -37,7 +37,7 @@ class ProblemGenerator {
   ProblemGenerator(ParameterInput *pin, Mesh *pmesh);
   // constructor for restarts
   ProblemGenerator(ParameterInput *pin, Mesh *pmesh, IOWrapper resfile,
-                   bool single_file_per_rank=false);
+                   bool single_file_per_rank=false, IOWrapper *prestartfile=nullptr);
   ~ProblemGenerator() = default;
 
   // true if user BCs are specified on any face
@@ -56,9 +56,6 @@ class ProblemGenerator {
 
   // true if user history outputs are specified
   bool user_hist;
-
-  // name of file containing particle data for restart runs
-  std::string prestart_file;
 
   // vector of SphericalGrid objects for analysis
   std::vector<std::unique_ptr<SphericalGrid>> spherical_grids;

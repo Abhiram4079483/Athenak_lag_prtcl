@@ -1,0 +1,34 @@
+#!/bin/bash
+
+#SBATCH --partition gpu
+#SBATCH --constraint h100
+#SBATCH --nodes @nnodes@
+#SBATCH --ntasks @ntasks@
+#SBATCH --ntasks-per-node @ntasks_per_node@
+#SBATCH --cpus-per-task @cpus_per_task@
+#SBATCH --gpus-per-task @gpus_per_task@
+#SBATCH --time @time@
+
+module purge
+module load modules/2.3-20240529 slurm cuda/12.3 openmpi/cuda-4.0.7
+export LD_PRELOAD=/mnt/sw/fi/cephtweaks/lib/libcephtweaks.so
+export CEPHTWEAKS_LAZYIO=1
+
+athenak=/mnt/home/llancaster/athenak-RM
+build=$athenak/build
+rundir=/mnt/home/llancaster/ceph/kathena/@sim_name@
+input=$athenak/inputs/hydro/@sim_input@
+
+mkdir -p $rundir
+cp -r $build/* $rundir/
+cp $input $rundir/
+cd $rundir
+
+
+start=`date +%s`
+srun --cpu-bind=cores $rundir/src/athena -i $input 1> std_out.txt 2> std_err.txt
+end=`date +%s`
+runtime=$((end-start))
+
+touch runtime.txt
+echo "$runtime" > runtime.txt

@@ -12,6 +12,7 @@
 #include "mhd/mhd.hpp"
 #include "driver/driver.hpp"
 #include "particles.hpp"
+#include "globals.hpp"
 
 namespace particles {
 //----------------------------------------------------------------------------------------
@@ -51,10 +52,17 @@ void Particles::PushDrift() {
   auto &pr = prtcl_rdata;
   auto dt_ = pmy_pack->pmesh->dt;
   auto gids = pmy_pack->gids;
+  int nmb = pmy_pack->nmb_thispack;
 
   par_for("part_update",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
     int m = pi(PGID,p) - gids;
+    
+    // Bounds check: ensure m is valid for this rank
+    if (m < 0 || m >= nmb) {
+      return;
+    }
+    
     int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
     pr(IPX,p) += 0.5*dt_*pr(IPVX,p);
 
@@ -99,12 +107,20 @@ void Particles::PushLagrangianMC() {
   int64_t rseed = random_seed;  // Capture random_seed to avoid implicit 'this' capture
 
   // GNW 2024-JUL-5: Warning, this may not play well with AMR
+  int nmb = pmy_pack->nmb_thispack;
+
   par_for("part_update",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
     if (pi(PLASTMOVE,p) >= 0) {
       // only update particles that are not frozen or marked for deletion
 
       int m = pi(PGID,p) - gids;
+      
+      // Bounds check: ensure m is valid for this rank
+      if (m < 0 || m >= nmb) {
+        pi(PLASTMOVE,p) = -1;  // Mark as frozen
+        return;
+      }
 
       int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
       int jp = js;
@@ -116,6 +132,20 @@ void Particles::PushLagrangianMC() {
 
       if (three_d) {
         kp = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 + ks;
+      }
+
+      // Minimal bounds check to prevent out-of-bounds flux array access
+      // The particle boundary conditions should handle these cases, but add safety here
+      int ie = is + indcs.nx1;
+      int je = js + indcs.nx2;
+      int ke = ks + indcs.nx3;
+      
+      // Check if flux access at ip+1, jp+1, kp+1 would be in bounds
+      // Flux arrays extend one element beyond the active zone
+      if (ip < is || ip >= ie || jp < js || jp >= je || kp < ks || kp >= ke) {
+        // Particle is outside active zone - skip this timestep
+        // Boundary conditions should handle freezing/deletion
+        return;
       }
 
       // get normalized fluxes based on local density
@@ -205,6 +235,7 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
 
   int ncycle = pmy_pack->pmesh->ncycle;
   int64_t rseed = random_seed;  // Capture random_seed to avoid implicit 'this' capture
+  int nmb = pmy_pack->nmb_thispack;
 
   par_for("particle_meshshift",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
@@ -212,6 +243,13 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
       // only update particles that are not frozen or marked for deletion
 
       int m = pi(PGID,p) - gids;
+      
+      // Bounds check: ensure m is valid for this rank
+      if (m < 0 || m >= nmb) {
+        pi(PLASTMOVE,p) = -1;  // Mark as frozen
+        return;
+      }
+      
       int level = mblev.d_view(m);
 
       int lastlevel = pi(PLASTLEVEL,p);
