@@ -212,7 +212,7 @@ def main(**kwargs):
             #     ax.set_xlim(xlim)
             # if ylim != (None,None):
             #     ax.set_ylim(ylim)
-            ax.set_title('Time=%f'%data[i]['time'])  # noqa
+            ax.set_title('Time=%f' % data[i]['time'])  # noqa
             ax.set_xlabel(xvar)
             ax.set_ylabel(yvar)
         Player(fig, update_func, maxi=(nfiles-1))

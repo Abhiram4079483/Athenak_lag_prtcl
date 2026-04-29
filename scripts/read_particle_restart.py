@@ -10,7 +10,7 @@ Binary file format:
     - gid[nparticles]  : MeshBlock global ID
     - tag[nparticles]  : Particle tag
     - x[nparticles]    : X position
-    - y[nparticles]    : Y position  
+    - y[nparticles]    : Y position
     - z[nparticles]    : Z position
 """
 
@@ -22,12 +22,12 @@ import os
 def read_particle_restart(filename):
     """
     Read a binary particle restart file.
-    
+
     Parameters:
     -----------
     filename : str
         Path to the .prtclrst file
-        
+
     Returns:
     --------
     dict : Dictionary containing:
@@ -43,22 +43,22 @@ def read_particle_restart(filename):
         # Read header
         header = np.fromfile(f, dtype=np.int64, count=2)
         magic, nparticles = header
-        
+
         if magic != 42:
             print(f"Warning: Magic number is {magic}, expected 42")
-        
+
         # Read particle data
         gid = np.fromfile(f, dtype=np.float64, count=nparticles)
         tag = np.fromfile(f, dtype=np.float64, count=nparticles)
         x = np.fromfile(f, dtype=np.float64, count=nparticles)
         y = np.fromfile(f, dtype=np.float64, count=nparticles)
         z = np.fromfile(f, dtype=np.float64, count=nparticles)
-        
+
         # Verify we read all the data
         if len(gid) != nparticles or len(tag) != nparticles or \
            len(x) != nparticles or len(y) != nparticles or len(z) != nparticles:
             raise ValueError(f"Data mismatch: expected {nparticles} particles")
-    
+
     return {
         'magic': magic,
         'nparticles': nparticles,
@@ -72,7 +72,7 @@ def read_particle_restart(filename):
 
 def print_particle_summary(data):
     """Print summary information about the particle data."""
-    print(f"\n=== Particle Restart File Summary ===")
+    print("\n=== Particle Restart File Summary ===")
     print(f"Magic number:      {data['magic']}")
     print(f"Total particles:   {data['nparticles']}")
     print(f"\nGID range:         [{data['gid'].min():.0f}, {data['gid'].max():.0f}]")
@@ -80,8 +80,8 @@ def print_particle_summary(data):
     print(f"X range:           [{data['x'].min():.6e}, {data['x'].max():.6e}]")
     print(f"Y range:           [{data['y'].min():.6e}, {data['y'].max():.6e}]")
     print(f"Z range:           [{data['z'].min():.6e}, {data['z'].max():.6e}]")
-    
-    print(f"\nFirst 5 particles:")
+
+    print("\nFirst 5 particles:")
     print(f"  GID: {data['gid'][:5]}")
     print(f"  TAG: {data['tag'][:5]}")
     print(f"  X:   {data['x'][:5]}")
@@ -93,26 +93,26 @@ if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: python read_particle_restart.py <filename.prtclrst>")
         sys.exit(1)
-    
+
     filename = sys.argv[1]
-    
+
     if not os.path.exists(filename):
         print(f"Error: File '{filename}' not found")
         sys.exit(1)
-    
+
     # Read the particle data
     data = read_particle_restart(filename)
-    
+
     # Print summary
     print_particle_summary(data)
-    
+
     # Optionally save to a different format
     if len(sys.argv) > 2 and sys.argv[2] == '--save-npz':
         outfile = filename.replace('.prtclrst', '.npz')
-        np.savez(outfile, 
-                 gid=data['gid'], 
+        np.savez(outfile,
+                 gid=data['gid'],
                  tag=data['tag'],
-                 x=data['x'], 
-                 y=data['y'], 
+                 x=data['x'],
+                 y=data['y'],
                  z=data['z'])
         print(f"\nSaved data to {outfile}")

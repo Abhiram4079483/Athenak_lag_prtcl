@@ -20,7 +20,7 @@ Binary file format:
 Usage:
     import read_prtcl_bin as rpb
     data = rpb.read_particle_binary('pbin/TRML.00001.prtclbin')
-    
+
     # Access data
     print(f"Time: {data['time']}, Cycle: {data['ncycle']}")
     print(f"Number of particles: {data['nparticles']}")
@@ -34,18 +34,18 @@ Usage:
 """
 
 import numpy as np
-import struct
 import sys
+
 
 def read_particle_binary(filename):
     """
     Read AthenaK binary particle output file
-    
+
     Parameters:
     -----------
     filename : str
         Path to the binary particle file (.prtclbin)
-        
+
     Returns:
     --------
     data : dict
@@ -64,9 +64,9 @@ def read_particle_binary(filename):
         - 'tag': particle tags
         - <var_name>: grid data at particle locations (names from var_names list)
     """
-    
+
     data = {}
-    
+
     with open(filename, 'rb') as f:
         # Read header (variable size)
         # 5 int64_t values (40 bytes)
@@ -76,17 +76,17 @@ def read_particle_binary(filename):
         nrdata = header_int[2]
         nidata = header_int[3]
         ngriddata = header_int[4]
-        
+
         # 3 double values (24 bytes)
         header_real = np.fromfile(f, dtype=np.float64, count=3)
         time = header_real[0]
         dt = header_real[1]
         ncycle = int(header_real[2])
-        
+
         # Verify magic number
         if magic_number != 43:
             raise ValueError(f"Invalid magic number {magic_number}, expected 43")
-        
+
         # Read variable names (16 bytes each)
         var_names = []
         for i in range(ngriddata):
@@ -94,7 +94,7 @@ def read_particle_binary(filename):
             # Decode and strip null bytes
             varname = varname_bytes.decode('utf-8').rstrip('\x00')
             var_names.append(varname)
-        
+
         # Store header info
         data['time'] = time
         data['dt'] = dt
@@ -104,7 +104,7 @@ def read_particle_binary(filename):
         data['nidata'] = nidata
         data['ngriddata'] = ngriddata
         data['var_names'] = var_names
-        
+
         # Read particle real data
         # For Lagrangian tracers: x, y, z, vx, vy, vz
         rdata_names = ['x', 'y', 'z', 'vx', 'vy', 'vz']
@@ -114,7 +114,7 @@ def read_particle_binary(filename):
                 data[rdata_names[i]] = rdata
             else:
                 data[f'rdata_{i}'] = rdata
-        
+
         # Read particle integer data
         # Typically: gid, tag, lastmove, lastlevel
         idata_names = ['gid', 'tag', 'lastmove', 'lastlevel']
@@ -124,20 +124,20 @@ def read_particle_binary(filename):
                 data[idata_names[i]] = idata
             else:
                 data[f'idata_{i}'] = idata
-        
+
         # Read grid data at particle locations
         # Use variable names from file header
         for i in range(ngriddata):
             griddata = np.fromfile(f, dtype=np.float64, count=nparticles)
             data[var_names[i]] = griddata
-    
+
     return data
 
 
 def print_particle_info(data):
     """
     Print summary information about the particle data
-    
+
     Parameters:
     -----------
     data : dict
@@ -155,22 +155,22 @@ def print_particle_info(data):
     print(f"Grid data fields: {data['ngriddata']}")
     print(f"Variable names:  {data['var_names']}")
     print("="*70)
-    
+
     print("\nParticle position ranges:")
     print(f"  x: [{data['x'].min():.6e}, {data['x'].max():.6e}]")
     print(f"  y: [{data['y'].min():.6e}, {data['y'].max():.6e}]")
     print(f"  z: [{data['z'].min():.6e}, {data['z'].max():.6e}]")
-    
+
     if 'vx' in data:
         print("\nParticle velocity ranges:")
         print(f"  vx: [{data['vx'].min():.6e}, {data['vx'].max():.6e}]")
         print(f"  vy: [{data['vy'].min():.6e}, {data['vy'].max():.6e}]")
         print(f"  vz: [{data['vz'].min():.6e}, {data['vz'].max():.6e}]")
-    
+
     print("\nGrid data at particle locations:")
     for varname in data['var_names']:
         print(f"  {varname}: [{data[varname].min():.6e}, {data[varname].max():.6e}]")
-    
+
     print("\nParticle metadata:")
     print(f"  GID range: [{data['gid'].min()}, {data['gid'].max()}]")
     print(f"  Tag range: [{data['tag'].min()}, {data['tag'].max()}]")
@@ -183,20 +183,20 @@ if __name__ == "__main__":
         print("\nExample:")
         print("  python read_prtcl_bin.py pbin/TRML.00001.prtclbin")
         sys.exit(1)
-    
+
     filename = sys.argv[1]
     print(f"Reading particle data from: {filename}\n")
-    
+
     try:
         data = read_particle_binary(filename)
         print_particle_info(data)
-        
+
         # Optional: save to npz for further analysis
         output_npz = filename.replace('.prtclbin', '.npz')
         np.savez(output_npz, **data)
         print(f"\nData also saved to: {output_npz}")
         print("Load with: data = np.load('{output_npz}')")
-        
+
     except Exception as e:
         print(f"Error reading file: {e}")
         sys.exit(1)

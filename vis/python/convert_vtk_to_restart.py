@@ -1,7 +1,6 @@
 import numpy as np
 import vtk
 import sys
-import os
 
 ifname = sys.argv[1]
 ofname = ifname.replace('.vtk', '') + '.prtclrst'
@@ -18,7 +17,7 @@ if __name__ == "__main__":
     gid = np.array(data.GetPointData().GetArray('gid'), dtype=np.float64)
     tag = np.array(data.GetPointData().GetArray('ptag'), dtype=np.float64)
     X, Y, Z = np.array(data.GetPoints().GetData(), dtype=np.float64).T
-    
+
     # PLASTMOVE field: set to 0 for all particles (active) from VTK
     # If VTK has a 'plastmove' field, use it; otherwise default to 0
     if data.GetPointData().HasArray('plastmove'):
@@ -38,7 +37,7 @@ if __name__ == "__main__":
     print(Z[:5])
 
     with open(ofname, 'wb') as f:
-        #f.write(header.to_bytes(4, byteorder='little'))
+        # f.write(header.to_bytes(4, byteorder='little'))
         header.tofile(f)
         gid.tofile(f)
         tag.tofile(f)
@@ -46,5 +45,3 @@ if __name__ == "__main__":
         X.tofile(f)
         Y.tofile(f)
         Z.tofile(f)
-
-

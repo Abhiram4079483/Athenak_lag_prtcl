@@ -207,12 +207,14 @@ def c_cn(r_edge, r_peak):
 # C ll
 def c_l(r, theta, c, n):
     g_tt, g_tphi, g_phiphi, _, _, _ = metric(r, theta)
-    res = lambda ll : (ll/c)**(2.0/n) + (ll*g_phiphi + ll**2*g_tphi) / (g_tphi + ll*g_tt)  # noqa
+    def res(ll): return (ll/c)**(2.0/n) + (ll*g_phiphi + ll**2*g_tphi) / (g_tphi + ll*g_tt)  # noqa
     try:
         l_val = scipy.optimize.brentq(res, 1.0, 100.0)
     except ValueError:
         l_val = np.nan
     return l_val
+
+
 c_l_vec = np.vectorize(c_l)  # noqa
 
 
@@ -268,6 +270,8 @@ def fm_f(r, theta, r_peak):
                           + 4.0*ls**2/(delta*s**2)) ** 0.5)
              - 0.5 * (1.0 + 4.0*ls**2*delta*sigma**2/(aa**2*s**2)) ** 0.5 - 2.0*a*r*ls/aa)
     return f
+
+
 fm_f_vec = np.vectorize(fm_f)  # noqa
 
 

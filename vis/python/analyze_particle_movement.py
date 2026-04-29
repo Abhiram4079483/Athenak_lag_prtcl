@@ -65,10 +65,14 @@ except Exception:
                     f.readline()
                     ptag_data = f.read(4 * nparticles)
                     ptag = np.frombuffer(ptag_data, dtype='>f4').astype(np.int32)
-        return {'time': time, 'cycle': cycle, 'nparticles': nparticles, 'positions': positions, 'gid': gid, 'ptag': ptag}
+        return {'time': time, 'cycle': cycle,
+                'nparticles': nparticles, 'positions': positions,
+                'gid': gid, 'ptag': ptag}
 
 
-def analyze(directories, fstart, fend, basename, ptag_filter, verbose, verbose_summary, displacement_threshold, nparticles):
+def analyze(directories, fstart, fend, basename, ptag_filter,
+            verbose, verbose_summary, displacement_threshold,
+            nparticles):
     if isinstance(directories, (str, Path)):
         directories = [directories]
 
@@ -82,7 +86,7 @@ def analyze(directories, fstart, fend, basename, ptag_filter, verbose, verbose_s
 
         first_positions = {}
         last_positions = {}
-        
+
         # If nparticles is specified but no ptag_filter, randomly sample from first file
         random_sample_tags = None
         if nparticles is not None and ptag_filter is None:
@@ -95,11 +99,14 @@ def analyze(directories, fstart, fend, basename, ptag_filter, verbose, verbose_s
                     n_sample = min(nparticles, n_available)
                     # Randomly sample without replacement
                     np.random.seed(42)  # For reproducibility
-                    sample_indices = np.random.choice(n_available, size=n_sample, replace=False)
+                    sample_indices = np.random.choice(
+                        n_available, size=n_sample, replace=False)
                     random_sample_tags = available_tags[sample_indices]
                     ptag_filter = random_sample_tags.tolist()
-                    print(f"  Randomly sampled {n_sample} particles from {n_available} total")
-                    print(f"  Selected PTAGs: {sorted(ptag_filter)[:10]}{'...' if len(ptag_filter) > 10 else ''}")
+                    print(f"  Randomly sampled {
+                          n_sample} particles from {n_available} total")
+                    print(f"  Selected PTAGs: {sorted(ptag_filter)[:10]}{
+                          '...' if len(ptag_filter) > 10 else ''}")
                 else:
                     print(f"  Warning: No PTAG data found in {first_file}")
 
@@ -115,15 +122,17 @@ def analyze(directories, fstart, fend, basename, ptag_filter, verbose, verbose_s
                 positions = data['positions'][mask]
                 filtered_ptags = data['ptag'][mask]
                 n_filtered = np.sum(mask)
-                print(f"  Step {step_num}: time={data['time']:.6e}, {n_filtered}/{data['nparticles']} particles (filtered)")
+                print(f"  Step {step_num}: time={data['time']:.6e}, {
+                      n_filtered}/{data['nparticles']} particles (filtered)")
 
                 if verbose and n_filtered > 0:
-                    print(f"    Tagged particle positions:")
+                    print("    Tagged particle positions:")
                     sort_idx = np.argsort(filtered_ptags)
                     for idx in sort_idx:
                         ptag = filtered_ptags[idx]
                         pos = positions[idx]
-                        print(f"      PTAG {ptag:6d}: x={pos[0]:18.15f}, y={pos[1]:18.15f}, z={pos[2]:18.15f}")
+                        print(f"      PTAG {ptag:6d}: x={pos[0]:18.15f}, y={
+                              pos[1]:18.15f}, z={pos[2]:18.15f}")
 
                 if n_filtered > 0:
                     for idx, ptag in enumerate(filtered_ptags):
@@ -131,13 +140,15 @@ def analyze(directories, fstart, fend, basename, ptag_filter, verbose, verbose_s
                             first_positions[ptag] = (positions[idx].copy(), data['time'])
                         last_positions[ptag] = (positions[idx].copy(), data['time'])
             else:
-                print(f"  Step {step_num}: time={data['time']:.6e}, {data['nparticles']} particles")
+                print(f"  Step {step_num}: time={data['time']:.6e}, {
+                      data['nparticles']} particles")
 
         # Summary
         if verbose_summary and len(first_positions) > 0:
             print(f"\n=== Particle Displacement Summary for {directory} ===")
             print(f"Displacement threshold: {displacement_threshold:.6f}")
-            print(f"{'PTAG':>6s} | {'Time Start':>14s} | {'Time End':>14s} | {'Delta t':>14s} | {'dx':>18s} | {'dy':>18s} | {'dz':>18s} | {'|disp|':>18s} | {'Moved?':>7s}")
+            print(f"{'PTAG':>6s} | {'Time Start':>14s} | {'Time End':>14s} | {'Delta t':>14s} | {  # noqa: E501
+                  'dx':>18s} | {'dy':>18s} | {'dz':>18s} | {'|disp|':>18s} | {'Moved?':>7s}")  # noqa: E501
             particles_moved = 0
             total_particles = len(first_positions)
             for ptag in sorted(first_positions.keys()):
@@ -151,25 +162,38 @@ def analyze(directories, fstart, fend, basename, ptag_filter, verbose, verbose_s
                 moved = 'YES' if displacement >= displacement_threshold else 'NO'
                 if displacement >= displacement_threshold:
                     particles_moved += 1
-                print(f"{ptag:6d} | {time_start:14.6e} | {time_end:14.6e} | {dt:14.6e} | {dx:18.15f} | {dy:18.15f} | {dz:18.15f} | {displacement:18.15f} | {moved:>7s}")
+                print(f"{ptag:6d} | {time_start:14.6e} | {time_end:14.6e} | {dt:14.6e} | {
+                      dx:18.15f} | {dy:18.15f} | {dz:18.15f} | {displacement:18.15f} | {moved:>7s}")  # noqa: E501
             print()
             print(f"Total particles tracked: {total_particles}")
-            print(f"Particles moved (|disp| >= {displacement_threshold:.6f}): {particles_moved} ({100*particles_moved/total_particles:.1f}%)")
-            print(f"Particles stationary (|disp| < {displacement_threshold:.6f}): {total_particles - particles_moved} ({100*(total_particles - particles_moved)/total_particles:.1f}%)")
+            print(f"Particles moved (|disp| >= {displacement_threshold:.6f}): {
+                  particles_moved} ({100*particles_moved/total_particles:.1f}%)")
+            print(f"Particles stationary (|disp| < {displacement_threshold:.6f}): {
+                  total_particles - particles_moved} ({100*(total_particles - particles_moved)/total_particles:.1f}%)")  # noqa: E501
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Analyze particle movement from pvtk files')
+    parser = argparse.ArgumentParser(
+        description='Analyze particle movement from pvtk files')
     parser.add_argument('--dir', type=str, nargs='+', required=True,
                         help='Directory(ies) containing VTK particle files')
-    parser.add_argument('--fstart', type=int, required=True, help='First file number to read')
-    parser.add_argument('--fend', type=int, required=True, help='Last file number to read')
-    parser.add_argument('--basename', type=str, default='KH.prtcl_all', help='Base name of particle files')
-    parser.add_argument('--ptag', type=int, nargs='+', help='Specific particle tag(s) to analyze')
-    parser.add_argument('--nparticles', type=int, help='If --ptag not specified, randomly sample this many particles')
-    parser.add_argument('--verbose', '-v', action='store_true', help='Print per-step particle positions')
-    parser.add_argument('--verbose-summary', action='store_true', help='Print summary of net displacement')
-    parser.add_argument('--displacement-threshold', type=float, default=0.01, help='Threshold for counting particles as moved')
+    parser.add_argument('--fstart', type=int, required=True,
+                        help='First file number to read')
+    parser.add_argument('--fend', type=int, required=True,
+                        help='Last file number to read')
+    parser.add_argument('--basename', type=str, default='KH.prtcl_all',
+                        help='Base name of particle files')
+    parser.add_argument('--ptag', type=int, nargs='+',
+                        help='Specific particle tag(s) to analyze')
+    parser.add_argument('--nparticles', type=int,
+                        help=('If --ptag not specified, randomly '
+                              'sample this many particles'))
+    parser.add_argument('--verbose', '-v', action='store_true',
+                        help='Print per-step particle positions')
+    parser.add_argument('--verbose-summary', action='store_true',
+                        help='Print summary of net displacement')
+    parser.add_argument('--displacement-threshold', type=float,
+                        default=0.01, help='Threshold for counting particles as moved')
 
     args = parser.parse_args()
 
@@ -177,9 +201,12 @@ def main():
         print('Error: fstart must be <= fend')
         sys.exit(1)
 
-    analyze(directories=args.dir, fstart=args.fstart, fend=args.fend, basename=args.basename,
-            ptag_filter=args.ptag, verbose=args.verbose, verbose_summary=args.verbose_summary,
-            displacement_threshold=args.displacement_threshold, nparticles=args.nparticles)
+    analyze(directories=args.dir, fstart=args.fstart, fend=args.fend,
+            basename=args.basename,
+            ptag_filter=args.ptag, verbose=args.verbose,
+            verbose_summary=args.verbose_summary,
+            displacement_threshold=args.displacement_threshold,
+            nparticles=args.nparticles)
 
 
 if __name__ == '__main__':

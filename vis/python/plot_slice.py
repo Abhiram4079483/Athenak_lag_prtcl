@@ -371,7 +371,7 @@ def main(**kwargs):
                  'cons_mhd_nr_t', 'cons_mhd_nr_x', 'cons_mhd_nr_y', 'cons_mhd_nr_z')
         if kwargs['variable'] in ['derived:' + name for name in names]:
             assert input_data['coord']['general_rel'] == 'false', \
-                    '"{0}" is only defined for non-GR data.'.format(variable_name)
+                '"{0}" is only defined for non-GR data.'.format(variable_name)
         names = ('uut', 'ut', 'ux', 'uy', 'uz', 'ur', 'uth', 'uph', 'u_t', 'u_x', 'u_y',
                  'u_z', 'u_r', 'u_th', 'u_ph', 'vx', 'vy', 'vz', 'vr_rel', 'vth_rel',
                  'vph_rel', 'bt', 'bx', 'by', 'bz', 'br', 'bth', 'bph', 'b_t', 'b_x',
@@ -384,10 +384,10 @@ def main(**kwargs):
                  'cons_mhd_rel_y', 'cons_mhd_rel_z')
         if kwargs['variable'] in ['derived:' + name for name in names]:
             assert input_data['coord']['general_rel'] == 'true', \
-                    '"{0}" is only defined for GR data.'.format(variable_name)
+                '"{0}" is only defined for GR data.'.format(variable_name)
         if kwargs['horizon'] or kwargs['horizon_mask'] or kwargs['ergosphere']:
             assert input_data['coord']['general_rel'] == 'true', '"horizon", ' \
-                    '"horizon_mask", and "ergosphere" options only pertain to GR data.'
+                '"horizon_mask", and "ergosphere" options only pertain to GR data.'
         names = ('velx', 'vely', 'velz')
         if kwargs['variable'] in names:
             general_rel_v = bool(input_data['coord']['general_rel'])
