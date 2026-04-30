@@ -615,7 +615,7 @@ void Mesh::NewTimeStep(const Real tlim) {
       dt = std::min(dt, (cfl_no)*(pmb_pack->pmhd->psrc->dtnew) );
     }
   }
-  // user timestep 
+  // user timestep
   if (pmb_pack->pmesh->pgen->user_dt) {
     dt = std::min(dt, (cfl_no)*(pmb_pack->pmesh->pgen->dtnew) );
   }

@@ -138,8 +138,9 @@ def get_colormap(cmap_name):
         try:
             return cmr.__dict__[cmap_short_name]
         except KeyError:
-            print(f"Warning: cmasher colormap '{
-                  cmap_short_name}' not found, using 'viridis'")
+            print(
+                f"Warning: cmasher colormap '{cmap_short_name}' "
+                "not found, using 'viridis'")
             return plt.cm.viridis
     else:
         # Use matplotlib colormap
@@ -256,8 +257,9 @@ def plot_particle_plane(directories, plane='xy', fstart=1, fend=10, basename='KH
                         for idx in sort_idx:
                             ptag = filtered_ptags[idx]
                             pos = positions[idx]
-                            print(f"      PTAG {ptag:6d}: x={pos[0]:18.15f}, y={
-                                  pos[1]:18.15f}, z={pos[2]:18.15f}")
+                            print(
+                                f"      PTAG {ptag:6d}: x={pos[0]:18.15f}, "
+                                f"y={pos[1]:18.15f}, z={pos[2]:18.15f}")
 
                     # (analysis removed) track per-step positions if requested via separate tool  # noqa: E501
                 else:
@@ -311,8 +313,9 @@ def plot_particle_plane(directories, plane='xy', fstart=1, fend=10, basename='KH
     # Set labels and title
     ax.set_xlabel(label1, fontsize=14)
     ax.set_ylabel(label2, fontsize=14)
-    ax.set_title(f'Particle Distribution - {plane.upper()
-                                            } Plane', fontsize=16, fontweight='bold')
+    ax.set_title(
+        f'Particle Distribution - {plane.upper()} Plane',
+        fontsize=16, fontweight='bold')
 
     # Set axis limits
     # Use provided limits if given, otherwise use data min/max
@@ -429,13 +432,15 @@ Fallback matplotlib colormaps:
         sys.exit(1)
 
     if args.labels is not None and len(args.labels) != len(args.dir):
-        print(f"Error: Number of labels ({
-              len(args.labels)}) must match number of directories ({len(args.dir)})")
+        print(
+            f"Error: Number of labels ({len(args.labels)}) must match "
+            f"number of directories ({len(args.dir)})")
         sys.exit(1)
 
     if args.cmaps is not None and len(args.cmaps) != len(args.dir):
-        print(f"Error: Number of colormaps ({
-              len(args.cmaps)}) must match number of directories ({len(args.dir)})")
+        print(
+            f"Error: Number of colormaps ({len(args.cmaps)}) must match "
+            f"number of directories ({len(args.dir)})")
         sys.exit(1)
 
     # Create plot

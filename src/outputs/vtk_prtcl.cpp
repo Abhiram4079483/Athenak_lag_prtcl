@@ -1,8 +1,8 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file vtk_prtcl.cpp
 //! \brief writes particle data in (legacy) vtk format.
 //! Data is written in UNSTRUCTURED_GRID geometry, in BINARY format, and in FLOAT type
@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cstdio>      // fwrite(), fclose(), fopen(), fnprintf(), snprintf()
-#include <sys/stat.h>  // mkdir
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -29,17 +28,17 @@
 #include "particles/particles.hpp"
 #include "outputs.hpp"
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ctor: also calls BaseTypeOutput base class constructor
 // Checks compatibility options for VTK outputs
 
-ParticleVTKOutput::ParticleVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :
+ParticleVTKOutput::ParticleVTKOutput(ParameterInput *pin, Mesh *pm, OutputParameters op) :  // NOLINT(whitespace/line_length)
   BaseTypeOutput(pin, pm, op) {
   // create new directory for this output. Comments in binary.cpp constructor explain why
   mkdir("pvtk",0775);
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ParticleVTKOutput::LoadOutputData()
 // Copies real and integer particle data to host for outputs
 // Also interpolates grid data (density, temperature, velocity, B-field) to particle
@@ -73,7 +72,7 @@ void ParticleVTKOutput::LoadOutputData(Mesh *pm) {
   Kokkos::realloc(outpart_griddata, ngriddata, npout_thisrank);
 
   // Create device view for grid data interpolation
-  auto d_outpart_griddata = Kokkos::create_mirror_view(Kokkos::DefaultHostExecutionSpace(),
+  auto d_outpart_griddata = Kokkos::create_mirror_view(Kokkos::DefaultHostExecutionSpace(),  // NOLINT(whitespace/line_length)
                                                        outpart_griddata);
 
   // Get grid data
@@ -172,7 +171,7 @@ void ParticleVTKOutput::LoadOutputData(Mesh *pm) {
   Kokkos::deep_copy(outpart_griddata, d_outpart_griddata);
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void ParticleVTKOutput:::WriteOutputFile(Mesh *pm)
 //! \brief Cycles over all particles and writes ouput data in (legacy) vtk format.
 //! With MPI, all particles are written to the same file.
@@ -269,7 +268,7 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   // Write particle positions
   {
     std::size_t datasize = sizeof(float);
-    std::size_t myoffset=header_offset + 3*rank_offset[global_variable::my_rank]*datasize;
+    std::size_t myoffset=header_offset + 3*rank_offset[global_variable::my_rank]*datasize;  // NOLINT(whitespace/line_length)
     // collective writes for minimum number of particles across ranks
     if (partfile.Write_any_type_at_all(&(data[0]),3*npout_min,myoffset,"float")
           != 3*npout_min) {
@@ -315,7 +314,7 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     }
 
     if (global_variable::my_rank == 0) {
-      partfile.Write_any_type_at(msg.str().c_str(),msg.str().size(),header_offset,"byte");
+      partfile.Write_any_type_at(msg.str().c_str(),msg.str().size(),header_offset,"byte");  // NOLINT(whitespace/line_length)
     }
 
     header_offset += msg.str().size();
@@ -364,7 +363,7 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
         << "LOOKUP_TABLE default" << std::endl;
 
     if (global_variable::my_rank == 0) {
-      partfile.Write_any_type_at(msg.str().c_str(),msg.str().size(),header_offset,"byte");
+      partfile.Write_any_type_at(msg.str().c_str(),msg.str().size(),header_offset,"byte");  // NOLINT(whitespace/line_length)
     }
     header_offset += msg.str().size();
 
@@ -404,17 +403,17 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   }
 
   // Write Part 7: vector grid data at particle locations (MHD only - magnetic field)
-  // For Lagrangian tracers, velocity is already in prtcl_rdata, so we only output B-field
+  // For Lagrangian tracers, velocity is already in prtcl_rdata, so we only output B-field  // NOLINT(whitespace/line_length)
   if (ngriddata == 5) {
     // Reallocate data array to hold 3 components per particle
     delete[] data;
     data = new float[3*npout_thisrank];
-    
+
     std::stringstream msg;
     msg << std::endl << "VECTORS magnetic_field float" << std::endl;
 
     if (global_variable::my_rank == 0) {
-      partfile.Write_any_type_at(msg.str().c_str(),msg.str().size(),header_offset,"byte");
+      partfile.Write_any_type_at(msg.str().c_str(),msg.str().size(),header_offset,"byte");  // NOLINT(whitespace/line_length)
     }
     header_offset += msg.str().size();
 
@@ -431,7 +430,7 @@ void ParticleVTKOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
 
     // calculate local data offset and write data
     std::size_t datasize = sizeof(float);
-    std::size_t myoffset=header_offset + 3*rank_offset[global_variable::my_rank]*datasize;
+    std::size_t myoffset=header_offset + 3*rank_offset[global_variable::my_rank]*datasize;  // NOLINT(whitespace/line_length)
     // collective writes for minimum number of particles across ranks
     if (partfile.Write_any_type_at_all(&(data[0]),3*npout_min,myoffset,"float")
           != 3*npout_min) {

@@ -1,8 +1,8 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file res_prtcl.cpp
 //! \brief writes particle restart data in binary format.
 //! Binary format consists of:
@@ -14,7 +14,7 @@
 //!     - x[nparticles]        : X position (double)
 //!     - y[nparticles]        : Y position (double)
 //!     - z[nparticles]        : Z position (double)
-//! Note: Random seeds are NOT stored - they are computed deterministically from tag+ncycle
+//! Note: Random seeds are NOT stored - they are computed deterministically from tag+ncycle  // NOLINT(whitespace/line_length)
 //! Data over multiple MeshBlocks and MPI ranks is written to a single file using MPI-IO.
 
 #include <sys/stat.h>  // mkdir
@@ -34,7 +34,7 @@
 #include "particles/particles.hpp"
 #include "outputs.hpp"
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ctor: also calls BaseTypeOutput base class constructor
 
 ParticleRestartOutput::ParticleRestartOutput(ParameterInput *pin, Mesh *pm,
@@ -45,12 +45,12 @@ ParticleRestartOutput::ParticleRestartOutput(ParameterInput *pin, Mesh *pm,
   bool single_file_per_rank = op.single_file_per_rank;
   if (single_file_per_rank) {
     char rank_dir[20];
-    std::snprintf(rank_dir, sizeof(rank_dir), "prst/rank_%08d/", global_variable::my_rank);
+    std::snprintf(rank_dir, sizeof(rank_dir), "prst/rank_%08d/", global_variable::my_rank);  // NOLINT(whitespace/line_length)
     mkdir(rank_dir, 0775);
   }
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ParticleRestartOutput::LoadOutputData()
 // Copies real and integer particle data to host for outputs
 
@@ -58,7 +58,7 @@ void ParticleRestartOutput::LoadOutputData(Mesh *pm) {
   particles::Particles *pp = pm->pmb_pack->ppart;
   npout_thisrank = pm->nprtcl_thisrank;
   npout_total = pm->nprtcl_total;
-  
+
   Kokkos::realloc(outpart_rdata, pp->nrdata, npout_thisrank);
   Kokkos::realloc(outpart_idata, pp->nidata, npout_thisrank);
 
@@ -75,7 +75,7 @@ void ParticleRestartOutput::LoadOutputData(Mesh *pm) {
   Kokkos::deep_copy(outpart_idata, d_outpart_idata);
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void ParticleRestartOutput::WriteOutputFile(Mesh *pm)
 //! \brief Writes particle restart data in binary format.
 //!
@@ -94,7 +94,7 @@ void ParticleRestartOutput::LoadOutputData(Mesh *pm) {
 
 void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   // create filename: "prst/file_basename"."file_id"."XXXXX".prtclrst
-  // or "prst/rank_YYYYYYY/file_basename"."file_id"."XXXXX".prtclrst for single_file_per_rank
+  // or "prst/rank_YYYYYYY/file_basename"."file_id"."XXXXX".prtclrst for single_file_per_rank  // NOLINT(whitespace/line_length)
   // where XXXXX = 5-digit file_number
   // where YYYYYYY = 8-digit rank number
   bool single_file_per_rank = out_params.single_file_per_rank;
@@ -146,9 +146,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     int64_t header[2];
     header[0] = 42;  // magic number
     header[1] = static_cast<int64_t>(npout_total);
-    
+
     // Write as raw bytes (2 int64_t values = 16 bytes)
-    if (partfile.Write_any_type(header, 2*sizeof(int64_t), "byte", single_file_per_rank) != 2*sizeof(int64_t)) {
+    if (partfile.Write_any_type(header, 2*sizeof(int64_t), "byte", single_file_per_rank) != 2*sizeof(int64_t)) {  // NOLINT(whitespace/line_length)
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
           << std::endl << "header not written correctly to particle restart file"
           << std::endl;
@@ -174,9 +174,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_idata(PGID,p));
     }
-    
-    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
-    
+
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;  // NOLINT(whitespace/line_length)
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double",
                                        single_file_per_rank) != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -184,7 +184,7 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
@@ -204,9 +204,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_idata(PTAG,p));
     }
-    
-    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
-    
+
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;  // NOLINT(whitespace/line_length)
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double",
                                        single_file_per_rank) != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -214,7 +214,7 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
@@ -234,9 +234,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_idata(PLASTMOVE,p));
     }
-    
-    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
-    
+
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;  // NOLINT(whitespace/line_length)
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double",
                                        single_file_per_rank) != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -244,14 +244,14 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
       if (partfile.Write_any_type_at(&(rdata[npout_min]), nremain, myoffset, "double",
                                      single_file_per_rank) != nremain) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-            << std::endl << "PLASTMOVE data not written correctly to particle restart file"
+            << std::endl << "PLASTMOVE data not written correctly to particle restart file"  // NOLINT(whitespace/line_length)
             << std::endl;
         std::exit(EXIT_FAILURE);
       }
@@ -264,9 +264,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_rdata(IPX,p));
     }
-    
-    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
-    
+
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;  // NOLINT(whitespace/line_length)
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double",
                                        single_file_per_rank) != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -274,7 +274,7 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
@@ -298,9 +298,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
         rdata[p] = pm->mesh_size.x2min;
       }
     }
-    
-    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
-    
+
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;  // NOLINT(whitespace/line_length)
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double",
                                        single_file_per_rank) != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -308,7 +308,7 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
@@ -332,9 +332,9 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
         rdata[p] = pm->mesh_size.x3min;
       }
     }
-    
-    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;
-    
+
+    std::size_t myoffset = header_offset + rank_offset[global_variable::my_rank]*real_datasize;  // NOLINT(whitespace/line_length)
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double",
                                        single_file_per_rank) != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -342,7 +342,7 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {

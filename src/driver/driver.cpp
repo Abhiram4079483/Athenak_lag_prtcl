@@ -1,8 +1,8 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file driver.cpp
 //  \brief implementation of functions in class Driver
 
@@ -29,7 +29,7 @@
 #include <mpi.h>
 #endif
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // constructor, initializes data structures and parameters
 //
 // First, define each time-integrator by setting weights for each step of the algorithm
@@ -75,7 +75,7 @@ Driver::Driver(ParameterInput *pin, Mesh *pmesh, Real wtlim, Kokkos::Timer* ptim
     } else if (evolution_t.compare("dynamic") == 0) {
       time_evolution = TimeEvolution::dynamic;
     } else {
-      std::cout<<"### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+      std::cout<<"### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
                <<"<hydro> evolution = '"<< evolution_t <<"' not implemented"<< std::endl;
       std::exit(EXIT_FAILURE);
     }
@@ -279,7 +279,7 @@ Driver::Driver(ParameterInput *pin, Mesh *pmesh, Real wtlim, Kokkos::Timer* ptim
   }
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Driver::ExecuteTaskList()
 //! \brief Perform tasks over all MeshBlocks for the TaskList specified by string "tl".
 //! Integer argument "stage" can be used to indicate at which step in overall algorithm
@@ -304,7 +304,7 @@ void Driver::ExecuteTaskList(Mesh *pm, std::string tl, int stage) {
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // Driver::Initialize()
 // Tasks to be performed before execution of Driver, such as setting ghost zones (BCs),
 //  outputting ICs, and computing initial time step
@@ -369,9 +369,9 @@ void Driver::Initialize(Mesh *pmesh, ParameterInput *pin, Outputs *pout, bool re
 }
 
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Driver::Execute()
-//! \brief Executes "main loop" by running all relevant task lists over all MeshBlockPacks
+//! \brief Executes "main loop" by running all relevant task lists over all MeshBlockPacks  // NOLINT(whitespace/line_length)
 //! until a relevant stopping criteria is found (e.g. t > tlim). Calls AMR driver, and
 //! performs outputs. Updates counters like (ncycle, time, etc.)
 
@@ -429,14 +429,13 @@ void Driver::Execute(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
         float next_32 = static_cast<float>(out->out_params.last_time+out->out_params.dt);
         float tlim_32 = static_cast<float>(tlim);
         float elapsed_time_32 = static_cast<float>(UpdateWallClock());
-        float next_wall_32 = static_cast<float>(out->out_params.last_wall_time+out->out_params.dt_wall);
+        float next_wall_32 = static_cast<float>(out->out_params.last_wall_time+out->out_params.dt_wall);  // NOLINT(whitespace/line_length)
         int &dcycle_ = out->out_params.dcycle;
 
-        if (((out->out_params.dt > 0.0) && ((time_32 >= next_32) && (time_32<tlim_32))) ||
+        if (((out->out_params.dt > 0.0) && ((time_32 >= next_32) && (time_32<tlim_32))) ||  // NOLINT(whitespace/line_length)
             ((out->out_params.dt_wall > 0.0) && ((elapsed_time_32 >= next_wall_32))) ||
             ((dcycle_ > 0) && ((pmesh->ncycle)%(dcycle_) == 0)) ) {
-
-          out->out_params.last_wall_time = (Real) elapsed_time_32; // update the elapsed time
+          out->out_params.last_wall_time = (Real) elapsed_time_32; // update the elapsed time  // NOLINT(whitespace/line_length)
 
           out->LoadOutputData(pmesh);
           out->WriteOutputFile(pmesh, pin);
@@ -457,7 +456,7 @@ void Driver::Execute(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Driver::Finalize()
 //! \brief Tasks to be performed after execution of Driver, such as making final output
 //!  and printing diagnostic messages
@@ -504,8 +503,8 @@ void Driver::Finalize(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
           << std::endl << pmesh->pmr->nmb_created << " MeshBlocks created, "
           << pmesh->pmr->nmb_deleted << " deleted by AMR" << std::endl;
 #if MPI_PARALLEL_ENABLED
-        std::cout << pmesh->pmr->nmb_sent_thisrank << " communicated for load balancing, "
-          <<"load balancing efficiency = " << (lb_efficiency_/pmesh->ncycle) << std::endl;
+        std::cout << pmesh->pmr->nmb_sent_thisrank << " communicated for load balancing, "  // NOLINT(whitespace/line_length)
+          <<"load balancing efficiency = " << (lb_efficiency_/pmesh->ncycle) << std::endl;  // NOLINT(whitespace/line_length)
 #endif
       }
 
@@ -525,7 +524,7 @@ void Driver::Finalize(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Driver::OutputCycleDiagnostics()
 //! \brief Simple function to print diagnostics every 'ndiag' cycles to stdout
 
@@ -541,11 +540,11 @@ void Driver::OutputCycleDiagnostics(Mesh *pm) {
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Driver::UpdateWallClock()
 //! \brief Update and sync the wall clock across all MPI ranks. This is necessary because
 //! the different MPI ranks may 1) initialize their timers at slightly different times,
-//! and 2) may reach the end of a loop to update their timers at slightly different times.
+//! and 2) may reach the end of a loop to update their timers at slightly different times.  // NOLINT(whitespace/line_length)
 //! This may result in a weird problem where one or more ranks have timers that fall
 //! slightly below the wall clock time while others determine that it's time to quit.
 
@@ -560,7 +559,7 @@ Real Driver::UpdateWallClock() {
   return tnow;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Driver::InitBoundaryValuesAndPrimitives()
 //! \brief Sets boundary conditions on conserved and initializes primitives.  Used both
 //! on initialization, and when new MBs created with AMR.

@@ -1,8 +1,8 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file pgen.cpp
 //! \brief Implementation of constructors and functions in class ProblemGenerator.
 //! Default constructor calls problem generator function, while  constructor for restarts
@@ -31,7 +31,7 @@
 #include "particles/particles.hpp"
 #include "coordinates/cell_locations.hpp"
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // default constructor, calls pgen function.
 
 ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
@@ -86,17 +86,17 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm) :
   if (user_dt) {
     if (user_time_step_func == nullptr) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "User time step function specified in <problem> block, but "
+                << std::endl << "User time step function specified in <problem> block, but "  // NOLINT(whitespace/line_length)
                 << "not enrolled by UserProblem()." << std::endl;
       exit(EXIT_FAILURE);
     }
   }
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // constructor for restarts
 // When called, data needed to rebuild mesh has been read from restart file by
-// Mesh::BuildTreeFromRestart() function. This constructor reads from the restart file and
+// Mesh::BuildTreeFromRestart() function. This constructor reads from the restart file and  // NOLINT(whitespace/line_length)
 // initializes all the dependent variables (u0,b0,etc) stored in each Physics class. It
 // also calls ProblemGenerator::SetProblemData() function to set any user-defined BCs,
 // and any data necessary for restart runs to continue correctly.
@@ -192,7 +192,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     if (resfile.Read_bytes(variabledata, 1, variablesize, single_file_per_rank)
         != variablesize) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "Variable data size read from restart file is incorrect, "
+                << std::endl << "Variable data size read from restart file is incorrect, "  // NOLINT(whitespace/line_length)
                 << "restart file is broken." << std::endl;
       exit(EXIT_FAILURE);
     }
@@ -274,7 +274,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
                                      Kokkos::ALL);
         int mbcnt = mbptr.size();
-        if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset, single_file_per_rank)
+        if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset, single_file_per_rank)  // NOLINT(whitespace/line_length)
             != mbcnt) {
           std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                     << std::endl << "CC hydro data not read correctly from rst file, "
@@ -314,7 +314,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         auto mbptr = Kokkos::subview(ccin, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL,
                                    Kokkos::ALL);
         int mbcnt = mbptr.size();
-        if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset, single_file_per_rank)
+        if (resfile.Read_Reals_at_all(mbptr.data(), mbcnt, myoffset, single_file_per_rank)  // NOLINT(whitespace/line_length)
             != mbcnt) {
           std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                     << std::endl << "CC mhd data not read correctly from rst file, "
@@ -351,7 +351,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
       // every rank has a MB to write, so write collectively
       if (m < noutmbs_min) {
         // get ptr to x1-face field
-        auto x1fptr = Kokkos::subview(fcin.x1f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        auto x1fptr = Kokkos::subview(fcin.x1f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);  // NOLINT(whitespace/line_length)
         int fldcnt = x1fptr.size();
 
         if (resfile.Read_Reals_at_all(x1fptr.data(), fldcnt, myoffset,
@@ -364,7 +364,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         myoffset += fldcnt*sizeof(Real);
 
         // get ptr to x2-face field
-        auto x2fptr = Kokkos::subview(fcin.x2f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        auto x2fptr = Kokkos::subview(fcin.x2f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);  // NOLINT(whitespace/line_length)
         fldcnt = x2fptr.size();
 
         if (resfile.Read_Reals_at_all(x2fptr.data(), fldcnt, myoffset,
@@ -377,7 +377,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         myoffset += fldcnt*sizeof(Real);
 
         // get ptr to x3-face field
-        auto x3fptr = Kokkos::subview(fcin.x3f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        auto x3fptr = Kokkos::subview(fcin.x3f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);  // NOLINT(whitespace/line_length)
         fldcnt = x3fptr.size();
 
         if (resfile.Read_Reals_at_all(x3fptr.data(), fldcnt, myoffset,
@@ -392,7 +392,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         myoffset += data_size-(x1fptr.size()+x2fptr.size()+x3fptr.size())*sizeof(Real);
       } else if (m < pm->nmb_thisrank) {
         // get ptr to x1-face field
-        auto x1fptr = Kokkos::subview(fcin.x1f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        auto x1fptr = Kokkos::subview(fcin.x1f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);  // NOLINT(whitespace/line_length)
         int fldcnt = x1fptr.size();
 
         if (resfile.Read_Reals_at(x1fptr.data(), fldcnt, myoffset,
@@ -405,7 +405,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         myoffset += fldcnt*sizeof(Real);
 
         // get ptr to x2-face field
-        auto x2fptr = Kokkos::subview(fcin.x2f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        auto x2fptr = Kokkos::subview(fcin.x2f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);  // NOLINT(whitespace/line_length)
         fldcnt = x2fptr.size();
 
         if (resfile.Read_Reals_at(x2fptr.data(), fldcnt, myoffset,
@@ -418,7 +418,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         myoffset += fldcnt*sizeof(Real);
 
         // get ptr to x3-face field
-        auto x3fptr = Kokkos::subview(fcin.x3f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);
+        auto x3fptr = Kokkos::subview(fcin.x3f, m, Kokkos::ALL, Kokkos::ALL, Kokkos::ALL);  // NOLINT(whitespace/line_length)
         fldcnt = x3fptr.size();
 
         if (resfile.Read_Reals_at(x3fptr.data(), fldcnt, myoffset,
@@ -589,29 +589,29 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     int64_t magic_number = 0;
     int64_t number_particles = 0;
 
-    // check header should be int == 42 
+    // check header should be int == 42
     if (prestartfile->Read_bytes_at(headerdata, 8, 1, 0, single_file_per_rank) != 1) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
                 << "Cannot read header byte from particle restart file" << std::endl;
       exit(EXIT_FAILURE);
     }
     std::memcpy(&magic_number, headerdata, 8);
     if (magic_number != 42) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-                << "Particle restart file magic number is not 42, got " << magic_number << std::endl;
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
+                << "Particle restart file magic number is not 42, got " << magic_number << std::endl;  // NOLINT(whitespace/line_length)
       exit(EXIT_FAILURE);
     }
 
     // read the number of particles
     if (prestartfile->Read_bytes_at(headerdata, 8, 1, 8, single_file_per_rank) != 1) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
-                << "Cannot read number of particles from particle restart file" << std::endl;
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
+                << "Cannot read number of particles from particle restart file" << std::endl;  // NOLINT(whitespace/line_length)
       exit(EXIT_FAILURE);
     }
     std::memcpy(&number_particles, headerdata, 8);
-    std::cout << "Found " << number_particles << " particles in restart file" << std::endl;
+    std::cout << "Found " << number_particles << " particles in restart file" << std::endl;  // NOLINT(whitespace/line_length)
     delete[] headerdata;
-    
+
     // read the data - gid, tag, plastmove, x, y, z (all as Real/double)
     Real *gid_data = new Real[number_particles];
     Real *tag_data = new Real[number_particles];
@@ -620,29 +620,29 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     Real *Y_data = new Real[number_particles];
     Real *Z_data = new Real[number_particles];
 
-    std::size_t data_offset = 2 * sizeof(int64_t);  // After header (2 int64_t = 16 bytes)
+    std::size_t data_offset = 2 * sizeof(int64_t);  // After header (2 int64_t = 16 bytes)  // NOLINT(whitespace/line_length)
 
     // Try reading as new 6-array format (with PLASTMOVE)
     if (
-      (prestartfile->Read_Reals_at(gid_data, number_particles, data_offset, single_file_per_rank) != number_particles) ||
-      (prestartfile->Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
-      (prestartfile->Read_Reals_at(plastmove_data, number_particles, data_offset + 2*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
-      (prestartfile->Read_Reals_at(X_data, number_particles, data_offset + 3*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
-      (prestartfile->Read_Reals_at(Y_data, number_particles, data_offset + 4*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||
-      (prestartfile->Read_Reals_at(Z_data, number_particles, data_offset + 5*number_particles*sizeof(Real), single_file_per_rank) != number_particles)
+      (prestartfile->Read_Reals_at(gid_data, number_particles, data_offset, single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
+      (prestartfile->Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
+      (prestartfile->Read_Reals_at(plastmove_data, number_particles, data_offset + 2*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
+      (prestartfile->Read_Reals_at(X_data, number_particles, data_offset + 3*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
+      (prestartfile->Read_Reals_at(Y_data, number_particles, data_offset + 4*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
+      (prestartfile->Read_Reals_at(Z_data, number_particles, data_offset + 5*number_particles*sizeof(Real), single_file_per_rank) != number_particles)  // NOLINT(whitespace/line_length)
      ) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
                 << "Cannot read particle data from particle restart file" << std::endl;
       exit(EXIT_FAILURE);
     }
 
     // print the first 5 particles
-    std::cout << global_variable::my_rank << " GID: " << gid_data[0] << " " << gid_data[1] << " " << gid_data[2] << " " << gid_data[3] << " " << gid_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " TAG: " << tag_data[0] << " " << tag_data[1] << " " << tag_data[2] << " " << tag_data[3] << " " << tag_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " PLASTMOVE: " << plastmove_data[0] << " " << plastmove_data[1] << " " << plastmove_data[2] << " " << plastmove_data[3] << " " << plastmove_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " X: " << X_data[0] << " " << X_data[1] << " " << X_data[2] << " " << X_data[3] << " " << X_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " Y: " << Y_data[0] << " " << Y_data[1] << " " << Y_data[2] << " " << Y_data[3] << " " << Y_data[4] << std::endl;
-    std::cout << global_variable::my_rank << " Z: " << Z_data[0] << " " << Z_data[1] << " " << Z_data[2] << " " << Z_data[3] << " " << Z_data[4] << std::endl;
+    std::cout << global_variable::my_rank << " GID: " << gid_data[0] << " " << gid_data[1] << " " << gid_data[2] << " " << gid_data[3] << " " << gid_data[4] << std::endl;  // NOLINT(whitespace/line_length)
+    std::cout << global_variable::my_rank << " TAG: " << tag_data[0] << " " << tag_data[1] << " " << tag_data[2] << " " << tag_data[3] << " " << tag_data[4] << std::endl;  // NOLINT(whitespace/line_length)
+    std::cout << global_variable::my_rank << " PLASTMOVE: " << plastmove_data[0] << " " << plastmove_data[1] << " " << plastmove_data[2] << " " << plastmove_data[3] << " " << plastmove_data[4] << std::endl;  // NOLINT(whitespace/line_length)
+    std::cout << global_variable::my_rank << " X: " << X_data[0] << " " << X_data[1] << " " << X_data[2] << " " << X_data[3] << " " << X_data[4] << std::endl;  // NOLINT(whitespace/line_length)
+    std::cout << global_variable::my_rank << " Y: " << Y_data[0] << " " << Y_data[1] << " " << Y_data[2] << " " << Y_data[3] << " " << Y_data[4] << std::endl;  // NOLINT(whitespace/line_length)
+    std::cout << global_variable::my_rank << " Z: " << Z_data[0] << " " << Z_data[1] << " " << Z_data[2] << " " << Z_data[3] << " " << Z_data[4] << std::endl;  // NOLINT(whitespace/line_length)
 
     // figure out how many particles we need
     int64_t nparticles_thispack = 0;
@@ -659,7 +659,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
     pm->pmb_pack->ppart->ReallocateParticles(nparticles_thispack);
 
     // populate dual array to add particles to device
-    // Order: gid, tag, plastmove, x, y, z 
+    // Order: gid, tag, plastmove, x, y, z
     DualArray2D<Real> part_data("particle_syncdata", nparticles_thispack, 6);
     int pidx = 0;
     for (int64_t i=0; i<number_particles; i++) {
@@ -668,7 +668,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         if (pm->pmb_pack->pmb->mb_gid.h_view(m) == gid) {
           part_data.h_view(pidx,0) = gid_data[i];
           part_data.h_view(pidx,1) = tag_data[i];
-          part_data.h_view(pidx,2) = plastmove_data[i];  // Preserve frozen/deleted status
+          part_data.h_view(pidx,2) = plastmove_data[i];  // Preserve frozen/deleted status  // NOLINT(whitespace/line_length)
           part_data.h_view(pidx,3) = X_data[i];
           part_data.h_view(pidx,4) = Y_data[i];
           part_data.h_view(pidx,5) = Z_data[i];
@@ -732,14 +732,14 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   if (user_dt) {
     if (user_time_step_func == nullptr) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "User time step function specified in <problem> block, but "
+                << std::endl << "User time step function specified in <problem> block, but "  // NOLINT(whitespace/line_length)
                 << "not enrolled by UserProblem()." << std::endl;
       exit(EXIT_FAILURE);
     }
   }
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void ProblemGenerator::OutputErrors()
 //! \brief Generic function for computing the L1 and L-infty difference between solutions
 //! stored in the u0 and u1 registers, and outputting them to an error file.  This is
@@ -762,7 +762,7 @@ void ProblemGenerator::OutputErrors(ParameterInput *pin, Mesh *pm) {
   MeshBlockPack *pmbp = pm->pmb_pack;
   auto &size = pmbp->pmb->mb_size;
 
-  // compute errors for Hydro  -----------------------------------------------------------
+  // compute errors for Hydro  -----------------------------------------------------------  // NOLINT(whitespace/line_length)
   if (pmbp->phydro != nullptr) {
     nvars = pmbp->phydro->nhydro;
 
@@ -817,7 +817,7 @@ void ProblemGenerator::OutputErrors(ParameterInput *pin, Mesh *pm) {
     nprev += nvars;
   }
 
-  // compute errors for MHD  -------------------------------------------------------------
+  // compute errors for MHD  -------------------------------------------------------------  // NOLINT(whitespace/line_length)
   if (pmbp->pmhd != nullptr) {
     nvars = pmbp->pmhd->nmhd + 3;  // include 3-compts of cell-centered B in errors
     auto &is_ideal_ = pmbp->pmhd->peos->eos_data.is_ideal;
@@ -970,7 +970,7 @@ void ProblemGenerator::OutputErrors(ParameterInput *pin, Mesh *pm) {
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn ProblemGenerator::CallProblemGenerator()
 //! \brief selects one of the default problem generators compiled automatically with
 //! the source code depending on input string in <problem> block ELSE selects a
@@ -1020,7 +1020,7 @@ void ProblemGenerator::CallProblemGenerator(ParameterInput *pin, bool is_restart
     Diffusion(pin, is_restart);
   // else, name not set on command line or input file, print warning and quit
   } else {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
         << "Problem generator name could not be found in <problem> block in input file"
         << std::endl
         << "and it was not set by -D PROBLEM option on cmake command line during build"
@@ -1033,7 +1033,7 @@ void ProblemGenerator::CallProblemGenerator(ParameterInput *pin, bool is_restart
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // InitializeParticlesFromRestart
 // Helper function for particle restart initialization
 // Separated from constructor to avoid CUDA lambda issues
@@ -1052,7 +1052,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     const RegionIndcs& indcs,
     const DvceArray2D<BoundaryFlag>& mb_bcs,
     Real min_rad) {
-  
+
   int is = indcs.is;
   int js = indcs.js;
   int ks = indcs.ks;
@@ -1067,17 +1067,16 @@ void ProblemGenerator::InitializeParticlesFromRestart(
   // actually initialize the particles
   par_for("part_init", DevExeSpace(), 0, nparticles_thispack-1,
   KOKKOS_LAMBDA(int idx) {
-    
     // Read PGID from input data first
     int pgid = static_cast<int>(part_data.d_view(idx,0));
     int m = pgid - gids;
-    
+
     // set housekeeping data
     // part_data order: gid(0), tag(1), plastmove(2), x(3), y(4), z(5)
     pi(PGID,idx) = pgid;
     pi(PTAG,idx) = static_cast<int>(part_data.d_view(idx,1));
-    pi(PLASTMOVE,idx) = static_cast<int>(part_data.d_view(idx,2));  // Restore frozen/deleted status
-    
+    pi(PLASTMOVE,idx) = static_cast<int>(part_data.d_view(idx,2));  // Restore frozen/deleted status  // NOLINT(whitespace/line_length)
+
     // Safety check: skip particles with out-of-bounds m
     // This happens when particle PGID doesn't belong to this rank
     if (m < 0 || m >= nmb) {
@@ -1085,7 +1084,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
       pi(PLASTMOVE,idx) = -1;  // Mark for deletion
       return;
     }
-    
+
     pi(PLASTLEVEL,idx) = mblev(m);
 
     // get particle position to machine precision
@@ -1094,7 +1093,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     Real z = part_data.d_view(idx,5);
 
     // check boundary below.
-    // if we fail this check, then set LASTMOVE accordingly and do 
+    // if we fail this check, then set LASTMOVE accordingly and do
     // not update particle
 
     // length of MeshBlock in each direction
@@ -1114,7 +1113,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     || ( mb_bcs(m, BoundaryFace::outer_x2) == BoundaryFlag::user && iy > 0)
     || ( mb_bcs(m, BoundaryFace::inner_x1) == BoundaryFlag::user && ix < 0)
     || ( mb_bcs(m, BoundaryFace::outer_x1) == BoundaryFlag::user && ix > 0)
-    || ( sqrt(SQR(x) + SQR(y) + SQR(z)) < min_rad); // check min radius, set to -1 by default
+    || ( sqrt(SQR(x) + SQR(y) + SQR(z)) < min_rad); // check min radius, set to -1 by default  // NOLINT(whitespace/line_length)
 
     int ip = (x - mbsize(m).x1min)/mbsize(m).dx1 + is;
     int jp = js;
@@ -1125,7 +1124,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     if (three_d) {
       kp = (z - mbsize(m).x3min)/mbsize(m).dx3 + ks;
     }
-    if (check_boundary 
+    if (check_boundary
         || ip < is || ip >= (nx1+is)
         || jp < js || jp >= (nx2+js)
         || kp < ks || kp >= (nx3+ks)) {

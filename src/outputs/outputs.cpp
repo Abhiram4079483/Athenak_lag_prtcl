@@ -81,12 +81,11 @@ Outputs::Outputs(ParameterInput *pin, Mesh *pm) {
         opar.dcycle = 0;
       }
 
-      if (pin->DoesParameterExist(opar.block_name,"dt_wall")){
+      if (pin->DoesParameterExist(opar.block_name,"dt_wall")) {
         // use dt_wall for restart files only
         opar.dt_wall = pin->GetReal(opar.block_name,"dt_wall");
         opar.last_wall_time = 0.0;
-      }
-      else{
+      } else {
         opar.dt_wall=0.0;
       }
       if (opar.dcycle == 0 && opar.dt <= 0.0) continue;  // only add output if dt>0

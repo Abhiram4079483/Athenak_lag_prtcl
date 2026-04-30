@@ -1511,8 +1511,8 @@ class _FunctionState(object):
                 error_level = 5
             error(filename, linenum, 'readability/fn_size', error_level,
                   'Small and focused functions are preferred:'
-                  f' {self.current_function} has {
-                      self.lines_in_function} non-comment lines'
+                  f' {self.current_function} has '
+                  f'{self.lines_in_function} non-comment lines'
                   f' (error triggered by exceeding {trigger} lines).')
 
     def End(self):
@@ -2496,8 +2496,9 @@ def CheckHeaderFileIncluded(filename, include_state, error):
                 if not first_include:
                     first_include = f[1]
 
-        message = f'{fileinfo.RepositoryName()} should include its header file {
-            headername}'
+        message = (
+            f'{fileinfo.RepositoryName()} should include its header file '
+            f'{headername}')
         if include_uses_unix_dir_aliases:
             message += ". Relative paths like . and .. are not allowed."
 
@@ -3419,8 +3420,7 @@ def CheckForNonStandardConstructs(filename, clean_lines, linenum,
         copy_constructor = bool(
             onearg_constructor and
             re.match(r'((const\s+(volatile\s+)?)?|(volatile\s+(const\s+)?))?'
-                     rf'{re.escape(base_classname)
-                         }(\s*<[^>]*>)?(\s+const)?\s*(?:<\w+>\s*)?&',
+                     rf'{re.escape(base_classname)}(\s*<[^>]*>)?(\s+const)?\s*(?:<\w+>\s*)?&',
                      constructor_args[0].strip())
         )
 

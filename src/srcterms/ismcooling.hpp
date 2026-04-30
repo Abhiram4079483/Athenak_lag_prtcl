@@ -13,12 +13,13 @@
 
 //----------------------------------------------------------------------------------------
 //! \fn Real ISMCoolFn()
-//! \brief Cooling curve generated using Grackle for 0.5 solar metallicity (https://grackle.readthedocs.io/)
+//! \brief Cooling curve generated using Grackle for 0.5 solar metallicity
 //! mu variation with temperature already taken into account
 
 KOKKOS_INLINE_FUNCTION
 Real ISMCoolFn(Real temp, Real tfloor) {
-  // Cooling curve generated using Grackle for 0.5 solar metallicity, covers 1.00 < logt < 9.00
+  // Cooling curve generated using Grackle for 0.5 solar metallicity.
+  // Covers 1.00 < logt < 9.00
   const float lhd[251] = {
   -33.52602696, -33.38275152, -33.24367404, -33.10838794,
   -32.97644465, -32.84760951, -32.72246283, -32.59991339,
@@ -96,7 +97,10 @@ Real ISMCoolFn(Real temp, Real tfloor) {
   Real logcool = (lhd[ipps+1]*dx - lhd[ipps]*(dx - 0.04))*25.0;
 
   // If the temperature is below tfloor, we return a reduced cooling rate
-  if(temp >= tfloor) return pow(10.0,logcool);
-  else return pow(10.0,logcool)*exp(-1.0e1*pow(tfloor/temp,4.0)); 
+  if (temp >= tfloor) {
+    return pow(10.0,logcool);
+  } else {
+    return pow(10.0,logcool)*exp(-1.0e1*pow(tfloor/temp,4.0));
+  }
 }
-#endif // SRCTERMS_ISMCOOLING_HPP_
+#endif  // SRCTERMS_ISMCOOLING_HPP_

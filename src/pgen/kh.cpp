@@ -28,8 +28,6 @@
 
 #include <Kokkos_Random.hpp>
 
-#include <Kokkos_Random.hpp>
-
 //----------------------------------------------------------------------------------------
 //! \fn
 //  \brief Problem Generator for KHI tests

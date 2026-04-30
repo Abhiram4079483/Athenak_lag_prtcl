@@ -82,8 +82,9 @@ def print_particle_summary(data):
     print(f"Total particles:   {data['nparticles']}")
     print(f"\nGID range:         [{data['gid'].min():.0f}, {data['gid'].max():.0f}]")
     print(f"TAG range:         [{data['tag'].min():.0f}, {data['tag'].max():.0f}]")
-    print(f"PLASTMOVE range:   [{data['plastmove'].min():.0f}, {
-          data['plastmove'].max():.0f}]")
+    print(
+        f"PLASTMOVE range:   [{data['plastmove'].min():.0f}, "
+        f"{data['plastmove'].max():.0f}]")
     n_frozen = np.sum(data['plastmove'] == -1)
     n_deleted = np.sum(data['plastmove'] == -2)
     n_active = np.sum(data['plastmove'] >= 0)

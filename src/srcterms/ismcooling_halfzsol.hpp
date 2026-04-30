@@ -1,5 +1,5 @@
-#ifndef SRCTERMS_ISMCOOLING_HPP_
-#define SRCTERMS_ISMCOOLING_HPP_
+#ifndef SRCTERMS_ISMCOOLING_HALFZSOL_HPP_
+#define SRCTERMS_ISMCOOLING_HALFZSOL_HPP_
 //========================================================================================
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
@@ -17,7 +17,8 @@
 
 KOKKOS_INLINE_FUNCTION
 Real ISMCoolFn(Real temp) {
-  // Cooling curve generated using Grackle for 0.5 solar metallicity, covers 4.12 < logt < 8.16
+  // Cooling curve generated using Grackle for 0.5 solar metallicity.
+  // Covers 4.12 < logt < 8.16
   const float lhd[102] = {
     -23.09339283, -22.76967942, -22.48562095, -22.27379112,
     -22.14619615, -22.1244845 , -22.17815372, -22.24331001,
@@ -95,4 +96,4 @@ Real ISMCoolFn(Real temp) {
   return pow(10.0,logcool);
 }
 
-#endif // SRCTERMS_ISMCOOLING_HPP_
+#endif  // SRCTERMS_ISMCOOLING_HALFZSOL_HPP_

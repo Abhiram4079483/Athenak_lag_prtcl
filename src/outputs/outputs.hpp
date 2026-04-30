@@ -1,10 +1,10 @@
 #ifndef OUTPUTS_OUTPUTS_HPP_
 #define OUTPUTS_OUTPUTS_HPP_
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file outputs.hpp
 //  \brief provides classes to handle ALL types of data output
 
@@ -54,7 +54,7 @@ static const char *var_choice[NOUTPUT_CHOICES] = {
   // radiation (55-71, 72-91)
   "rad_coord",     "rad_fluid",      "rad_coord_fluid",
   "rad_hydro_u_d", "rad_hydro_u_m1", "rad_hydro_u_m2", "rad_hydro_u_m3", "rad_hydro_u_e",
-  "rad_hydro_u",   "rad_hydro_w_d",  "rad_hydro_w_vx", "rad_hydro_w_vy", "rad_hydro_w_vz",
+  "rad_hydro_u",   "rad_hydro_w_d",  "rad_hydro_w_vx", "rad_hydro_w_vy", "rad_hydro_w_vz",  // NOLINT(whitespace/line_length)
   "rad_hydro_w_e", "rad_hydro_w",    "rad_hydro_u_s",  "rad_hydro_w_s",
   "rad_mhd_u_d",   "rad_mhd_u_m1",   "rad_mhd_u_m2",   "rad_mhd_u_m3",   "rad_mhd_u_e",
   "rad_mhd_u",     "rad_mhd_w_d",    "rad_mhd_w_vx",   "rad_mhd_w_vy",   "rad_mhd_w_vz",
@@ -106,7 +106,7 @@ static const char *var_choice[NOUTPUT_CHOICES] = {
 class Mesh;
 class ParameterInput;
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \struct OutputParameters
 //  \brief container for parameters read from <output> block in the input file by the
 //  Outputs constructor.
@@ -147,7 +147,7 @@ struct OutputParameters {
   bool single_file_per_rank=false; // DBF: parameter for single file per rank
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \struct OutputVariableInfo
 //  \brief  container for various properties of each output variable
 
@@ -160,7 +160,7 @@ struct OutputVariableInfo {
     label(lab), data_index(indx), data_ptr(ptr) {}
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \struct OutputMeshBlockInfo
 //  \brief  container for various properties of each output MeshBlock
 
@@ -177,7 +177,7 @@ struct OutputMeshBlockInfo {
     x1min(x1min), x1max(x1max), x2min(x2min), x2max(x2max), x3min(x3min), x3max(x3max) {}
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \struct HistoryData
 //  \brief  container for history data for different physics modules
 
@@ -191,7 +191,7 @@ struct HistoryData {
   explicit HistoryData(PhysicsModule name) : physics(name), header_written(false) {}
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \struct TrackedParticleData
 //! \brief data (tag, pos, vel) output for tracked particles
 
@@ -201,7 +201,7 @@ struct TrackedParticleData {
   Real vx,vy,vz;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // \brief abstract base class for different output types (modes/formats); node in
 //        std::list of BaseTypeOutput created & stored in the Outputs class
 
@@ -260,7 +260,7 @@ class BaseTypeOutput {
 };
 
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class FormattedTableOutput
 //  \brief derived BaseTypeOutput class for formatted table (tabular) data
 
@@ -270,7 +270,7 @@ class FormattedTableOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class HistoryOutput
 //  \brief derived BaseTypeOutput class for history data
 
@@ -288,7 +288,7 @@ class HistoryOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class CoarsenedBinaryOutput
 //  \brief derived BaseTypeOutput class for coarsened binary grid data
 
@@ -303,7 +303,7 @@ class CoarsenedBinaryOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \struct PDFData
 //  \brief  container for PDF data
 
@@ -328,7 +328,7 @@ struct PDFData {
   }
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class PDFOutput
 //  \brief derived BaseTypeOutput class for pdf data
 
@@ -342,7 +342,7 @@ class PDFOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class MeshVTKOutput
 //  \brief derived BaseTypeOutput class for mesh data in VTK (legacy) format
 
@@ -352,7 +352,7 @@ class MeshVTKOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class ParticleVTKOutput
 //  \brief derived BaseTypeOutput class for particle data in VTK (legacy) format
 
@@ -371,7 +371,7 @@ class ParticleVTKOutput : public BaseTypeOutput {
   int ngriddata;  // number of grid data fields per particle
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class ParticleRestartOutput
 //  \brief derived BaseTypeOutput class for particle restart data in binary format
 
@@ -387,9 +387,9 @@ class ParticleRestartOutput : public BaseTypeOutput {
   HostArray2D<int>  outpart_idata;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class ParticleBinaryOutput
-//  \brief derived BaseTypeOutput class for particle data with grid quantities in binary format
+//  \brief derived BaseTypeOutput class for particle data with grid quantities in binary format  // NOLINT(whitespace/line_length)
 
 class ParticleBinaryOutput : public BaseTypeOutput {
  public:
@@ -404,12 +404,12 @@ class ParticleBinaryOutput : public BaseTypeOutput {
   HostArray2D<Real> outpart_griddata;  // grid data at particle locations
   int ngriddata;  // number of grid data fields per particle
   std::vector<std::string> var_names;  // names of grid variables
-  
+
  private:
   void ParseVariableSpec(ParameterInput *pin, Mesh *pm);
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class MeshBinaryOutput
 //  \brief derived BaseTypeOutput class for binary mesh data (nbf format in pegasus++)
 class MeshBinaryOutput : public BaseTypeOutput {
@@ -418,7 +418,7 @@ class MeshBinaryOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class RestartOutput
 //  \brief derived BaseTypeOutput class for restarts
 
@@ -432,7 +432,7 @@ class RestartOutput : public BaseTypeOutput {
 // Forward declaration
 class CartesianGrid;
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class CartesianGridOutput
 //  \brief derived BaseTypeOutput class for output on a Cartesian grid
 class CartesianGridOutput : public BaseTypeOutput {
@@ -460,7 +460,7 @@ class CartesianGridOutput : public BaseTypeOutput {
 // Forward declaration
 class SphericalSurface;
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class SphericalGridOutput
 //  \brief derived BaseTypeOutput class for output on a Cartesian grid
 class SphericalSurfaceOutput : public BaseTypeOutput {
@@ -474,7 +474,7 @@ class SphericalSurfaceOutput : public BaseTypeOutput {
  private:
   SphericalSurface *psurf;
 };
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class EventLogOutput
 //  \brief derived BaseTypeOutput class for event counter data
 
@@ -490,7 +490,7 @@ class EventLogOutput : public BaseTypeOutput {
   void WriteOutputFile(Mesh *pm, ParameterInput *pin) override;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class TrackedParticleOutput
 //  \brief derived BaseTypeOutput class for tracked particle data in binary format
 
@@ -508,9 +508,9 @@ class TrackedParticleOutput : public BaseTypeOutput {
   HostArray1D<TrackedParticleData> outpart;
 };
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class Outputs
-//  \brief root class for all Athena++ outputs. Provides a std::vector of BaseTypeOutputs,
+//  \brief root class for all Athena++ outputs. Provides a std::vector of BaseTypeOutputs,  // NOLINT(whitespace/line_length)
 //   with each element representing one mode/format of output to be made.
 
 class Outputs {

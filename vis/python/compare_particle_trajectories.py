@@ -130,10 +130,12 @@ def compare_particle_states(data1, data2, label1='Run 1', label2='Run 2',
 
     # Compare metadata
     print("\nMetadata comparison:")
-    print(f"  {label1}: time={data1['time']:.6e}, cycle={
-          data1['cycle']}, nparticles={data1['nparticles']}")
-    print(f"  {label2}: time={data2['time']:.6e}, cycle={
-          data2['cycle']}, nparticles={data2['nparticles']}")
+    print(
+        f"  {label1}: time={data1['time']:.6e}, "
+        f"cycle={data1['cycle']}, nparticles={data1['nparticles']}")
+    print(
+        f"  {label2}: time={data2['time']:.6e}, "
+        f"cycle={data2['cycle']}, nparticles={data2['nparticles']}")
 
     # Only check particle count if not filtering by ptag (will check after filtering)
     if ptag_filter is None and data1['nparticles'] != data2['nparticles']:
@@ -171,8 +173,9 @@ def compare_particle_states(data1, data2, label1='Run 1', label2='Run 2',
             gid1 = gid1[mask1] if gid1 is not None else None
             gid2 = gid2[mask2] if gid2 is not None else None
 
-            print(f"\n  Filtered to {len(ptag1)} particles in {
-                  label1}, {len(ptag2)} particles in {label2}")
+            print(
+                f"\n  Filtered to {len(ptag1)} particles in {label1}, "
+                f"{len(ptag2)} particles in {label2}")
 
             if len(ptag1) == 0 or len(ptag2) == 0:
                 print("  ❌ No particles found with requested tags!")
@@ -303,8 +306,9 @@ def main():
         file_restart = dir_restart / f"{args.basename}.{step_num:05d}.part.vtk"
 
         if not file_continuous.exists():
-            print(f"\n⚠ Warning: File {
-                  file_continuous} does not exist, stopping comparison")
+            print(
+                f"\n⚠ Warning: File {file_continuous} "
+                "does not exist, stopping comparison")
             break
 
         if not file_restart.exists():

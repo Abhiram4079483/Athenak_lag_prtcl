@@ -1,8 +1,8 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file particle_pushers.cpp
 //  \brief
 
@@ -15,7 +15,7 @@
 #include "globals.hpp"
 
 namespace particles {
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn  void Particles::ParticlesPush
 //  \brief wrapper with switch to access different particle pushers
 
@@ -36,7 +36,7 @@ TaskStatus Particles::Push(Driver *pdriver, int stage) {
   return TaskStatus::complete;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void Particles::PushDrift
 //! \brief push particles based on stored particle internal velocity
 
@@ -57,12 +57,12 @@ void Particles::PushDrift() {
   par_for("part_update",DevExeSpace(),0,(nprtcl_thispack-1),
   KOKKOS_LAMBDA(const int p) {
     int m = pi(PGID,p) - gids;
-    
+
     // Bounds check: ensure m is valid for this rank
     if (m < 0 || m >= nmb) {
       return;
     }
-    
+
     int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
     pr(IPX,p) += 0.5*dt_*pr(IPVX,p);
 
@@ -78,7 +78,7 @@ void Particles::PushDrift() {
   });
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void Particles::PushLagrangianMC
 //! \brief push with Lagrangian Monte Carlo method (Genel+ 2013, MNRAS.435.1426G)
 //         WARNING: this implementation may not work well with AMR
@@ -115,7 +115,7 @@ void Particles::PushLagrangianMC() {
       // only update particles that are not frozen or marked for deletion
 
       int m = pi(PGID,p) - gids;
-      
+
       // Bounds check: ensure m is valid for this rank
       if (m < 0 || m >= nmb) {
         pi(PLASTMOVE,p) = -1;  // Mark as frozen
@@ -139,7 +139,7 @@ void Particles::PushLagrangianMC() {
       int ie = is + indcs.nx1;
       int je = js + indcs.nx2;
       int ke = ks + indcs.nx3;
-      
+
       // Check if flux access at ip+1, jp+1, kp+1 would be in bounds
       // Flux arrays extend one element beyond the active zone
       if (ip < is || ip >= ie || jp < js || jp >= je || kp < ks || kp >= ke) {
@@ -170,14 +170,14 @@ void Particles::PushLagrangianMC() {
       // Deterministic random seed: tag * prime1 + ncycle * prime2 + input_seed
       // Using large primes to avoid correlations: 7919 and 104729
       int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed;
-      
+
       // Hash-based pseudo-random number generation (splitmix64 algorithm)
       // Fast, stateless, device-compatible alternative to Kokkos random pool
       uint64_t z = static_cast<uint64_t>(det_seed);
       z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
       z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
       z = z ^ (z >> 31);
-      Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);
+      Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);  // NOLINT(whitespace/line_length)
 
       // save refinement level of current zone
       pi(PLASTLEVEL,p) = mblev.d_view(m);
@@ -210,7 +210,7 @@ void Particles::PushLagrangianMC() {
   });
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn TaskStatus Particles::AdjustMeshRefinement
 //! \brief update locations of particles that enter meshblocks with new refinement levels
 
@@ -243,13 +243,13 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
       // only update particles that are not frozen or marked for deletion
 
       int m = pi(PGID,p) - gids;
-      
+
       // Bounds check: ensure m is valid for this rank
       if (m < 0 || m >= nmb) {
         pi(PLASTMOVE,p) = -1;  // Mark as frozen
         return;
       }
-      
+
       int level = mblev.d_view(m);
 
       int lastlevel = pi(PLASTLEVEL,p);
@@ -387,14 +387,14 @@ TaskStatus Particles::AdjustMeshRefinement(Driver *pdriver, int stage) {
         // Using large primes to avoid correlations: 7919 and 104729
         // Add 1 to differentiate from the seed used in PushLagrangianMC
         int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed + 1;
-        
+
         // Hash-based pseudo-random number generation (splitmix64 algorithm)
         // Fast, stateless, device-compatible alternative to Kokkos random pool
         uint64_t z = static_cast<uint64_t>(det_seed);
         z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
         z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
         z = z ^ (z >> 31);
-        Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);
+        Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);  // NOLINT(whitespace/line_length)
 
         int target_zone = 4;
         if (rand < flx1) {

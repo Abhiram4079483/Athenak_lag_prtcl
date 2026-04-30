@@ -105,7 +105,7 @@ void ParameterInput::CheckBlockNames() {
     "coord", "adm", "shearing_box",
     "time", "problem", "output", "units",
     "hydro", "mhd", "ion-neutral", "radiation", "z4c", "z4c_amr", "cce",
-    "rad_srcterms", "hydro_srcterms", "mhd_srcterms", 
+    "rad_srcterms", "hydro_srcterms", "mhd_srcterms",
     "turb_driving", "dens_init", "turb_init", "mag_init", "particles"
     };
 

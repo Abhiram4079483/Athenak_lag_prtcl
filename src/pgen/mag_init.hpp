@@ -1,14 +1,15 @@
-#ifndef SRCTERMS_MAG_INIT_HPP_
-#define SRCTERMS_MAG_INIT_HPP_
-//========================================================================================
+#ifndef PGEN_MAG_INIT_HPP_
+#define PGEN_MAG_INIT_HPP_
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file mag_init.hpp
 //  \brief defines Mag Init class, which implements data and functions for
 //  poloidal/toroidal/randomly seeded turbulent magnetic field
 
+#include <iostream>
 #include <memory>
 
 #include "athena.hpp"
@@ -16,7 +17,7 @@
 #include "parameter_input.hpp"
 #include "utils/random.hpp"
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \class MagInit
 
 class MagInit {
@@ -94,8 +95,8 @@ MagInit::MagInit(MeshBlockPack *pp, ParameterInput *pin) :
 
   // magnetic field properties - 0 for toroidal, 1 for poloidal, turbulent otherwise
   mag_flag = pin->GetOrAddInteger("mag_init", "mag_flag", 2);
-  if (global_variable::my_rank == 0){
-    std::cout << "Initializing non-uniform Magnetic fields module" << std::endl ;
+  if (global_variable::my_rank == 0) {
+    std::cout << "Initializing non-uniform Magnetic fields module" << std::endl;
   }
   Real nlow_sqr = nlow*nlow;
   Real nhigh_sqr = nhigh*nhigh;
@@ -104,7 +105,7 @@ MagInit::MagInit(MeshBlockPack *pp, ParameterInput *pin) :
 
   int nkx, nky, nkz;
   Real nsqr;
-  if(mag_flag>1){
+  if(mag_flag>1) {
     for (nkx = 0; nkx <= nhigh; nkx++) {
       for (nky = 0; nky <= nhigh; nky++) {
         for (nkz = 0; nkz <= nhigh; nkz++) {
@@ -135,13 +136,13 @@ MagInit::MagInit(MeshBlockPack *pp, ParameterInput *pin) :
   }
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // destructor
 
 MagInit::~MagInit() {
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn  void Initialize
 //  \brief Function to initialize the driver
 
@@ -253,7 +254,7 @@ void MagInit::Initialize() {
   return;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn  void IncludeMagInitTasks
 //  \brief Includes task in the operator split task list that constructs new modes with
 //  random amplitudes and phases that can be used to initialize a_vecp and B-fields
@@ -324,9 +325,8 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
       a_vecp_(m,1,k,j,i) = 0.0;
       a_vecp_(m,2,k,j,i) = fmax(r_cyl-rmin,0.0);
     });
-  }
-  // mag_flag == 1 : poloidal field but slight radial within rmin
-  else if (mag_flag == 1) {
+  } else if (mag_flag == 1) {
+    // Poloidal field but slight radial within rmin.
     Real rmin = amin_*r_in;
     par_for("a_polo_rad", DevExeSpace(),0,nmb-1,0,ncells3-1,0,ncells2-1,0,ncells1-1,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
@@ -340,7 +340,7 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
       a_vecp_(m,1,k,j,i) = a_phi*x1v/r_cyl;
       a_vecp_(m,2,k,j,i) = 0.0;
     });
-  } else{ // initialize turbulent Mag-vector potential to zero
+  } else { // initialize turbulent Mag-vector potential to zero
     par_for("a_vec_zero",DevExeSpace(),0,nmb-1,0,2,0,ncells3-1,0,ncells2-1,0,ncells1-1,
     KOKKOS_LAMBDA(int m, int n, int k, int j, int i) {
       a_vecp_(m,n,k,j,i) = 0.0;
@@ -348,7 +348,7 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
 
     int &nmb = pmy_pack->nmb_thispack;
 
-    // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;
+    // if (global_variable::my_rank == 0) std::cout << "force_tmp2_ zeroed." << std::endl;  // NOLINT(whitespace/line_length)
 
     int nmode = 0;
     int nkx, nky, nkz, nsqr;
@@ -369,23 +369,22 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
             // Generate Fourier amplitudes
             kiso = sqrt(SQR(kx) + SQR(ky) + SQR(kz));
             if (kiso > 1e-16) {
-              if(spect_form==2) norm = 1.0/pow(kiso,(ex+2.0)/2.0); // power-law driving
-              else if (spect_form==1)
-              {
-                norm = fabs(parab_prefact*pow(kiso-k_peak,2.0)+1.0);// parabola in k-space
-                norm = pow(norm,0.5) * pow(k_peak/kiso, ((int)no_dir-1)/2.);
-              }
-              else {
+              if (spect_form==2) {
+                norm = 1.0/pow(kiso,(ex+2.0)/2.0); // power-law driving
+              } else if (spect_form==1) {
+                norm = fabs(parab_prefact*pow(kiso-k_peak,2.0)+1.0);// parabola in k-space  // NOLINT(whitespace/line_length)
+                norm = pow(norm,0.5) * pow(k_peak/kiso, (static_cast<int>(no_dir)-1)/2.);
+              } else {
               norm = 0.0;
               }
             } else {
               norm = 0.0;
             }
-            
+
             Real ka = 0.0;
             Real kb = 0.0;
 
-            for (int dir = 0; dir < no_dir; dir ++){
+            for (int dir = 0; dir < no_dir; dir ++) {
               aka_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
               akb_.h_view(dir,nmode) = norm*RanGaussianSt(&(rstate));
 
@@ -396,8 +395,8 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
             }
 
             // Now decompose into solenoidal/compressive modes
-            if(norm > 0.){
-              for (int dir = 0; dir < no_dir; dir ++){
+            if(norm > 0.) {
+              for (int dir = 0; dir < no_dir; dir ++) {
                 Real diva = k[dir]*ka/SQR(kiso);
                 Real divb = k[dir]*kb/SQR(kiso);
 
@@ -413,14 +412,14 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
         }
       }
     }
-    // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on host" << std::endl;
+    // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on host" << std::endl;  // NOLINT(whitespace/line_length)
 
     aka_.template modify<HostMemSpace>();
     aka_.template sync<DevExeSpace>();
     akb_.template modify<HostMemSpace>();
     akb_.template sync<DevExeSpace>();
 
-    // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on device" << std::endl;
+    // if (global_variable::my_rank == 0) std::cout << "Sines and cosines updated on device" << std::endl;  // NOLINT(whitespace/line_length)
     auto xcos_ = xcos;
     auto xsin_ = xsin;
     auto ycos_ = ycos;
@@ -431,22 +430,21 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
     for (int n=0; n<mode_count_; n++) {
       par_for("a_vec_compute", DevExeSpace(),0,nmb-1,0,ncells3-1,0,ncells2-1,0,ncells1-1,
       KOKKOS_LAMBDA(int m, int k, int j, int i) {
-        Real forc_real = ( xcos_(m,n,i)*ycos_(m,n,j) - xsin_(m,n,i)*ysin_(m,n,j) ) * zcos_(m,n,k) -
-                    ( xsin_(m,n,i)*ycos_(m,n,j) + xcos_(m,n,i)*ysin_(m,n,j) ) * zsin_(m,n,k);
-        Real forc_imag = ( ycos_(m,n,j)*zsin_(m,n,k) + ysin_(m,n,j)*zcos_(m,n,k) ) * xcos_(m,n,i) +
-                    ( ycos_(m,n,j)*zcos_(m,n,k) - ysin_(m,n,j)*zsin_(m,n,k) ) * xsin_(m,n,i);
+        Real forc_real = ( xcos_(m,n,i)*ycos_(m,n,j) - xsin_(m,n,i)*ysin_(m,n,j) ) * zcos_(m,n,k) -  // NOLINT(whitespace/line_length)
+                    ( xsin_(m,n,i)*ycos_(m,n,j) + xcos_(m,n,i)*ysin_(m,n,j) ) * zsin_(m,n,k);  // NOLINT(whitespace/line_length)
+        Real forc_imag = ( ycos_(m,n,j)*zsin_(m,n,k) + ysin_(m,n,j)*zcos_(m,n,k) ) * xcos_(m,n,i) +  // NOLINT(whitespace/line_length)
+                    ( ycos_(m,n,j)*zcos_(m,n,k) - ysin_(m,n,j)*zsin_(m,n,k) ) * xsin_(m,n,i);  // NOLINT(whitespace/line_length)
         for (int dir = 0; dir < no_dir; dir ++){
-          a_vecp_(m,dir,k,j,i) += aka_.d_view(dir,n)*forc_real - akb_.d_view(dir,n)*forc_imag;
+          a_vecp_(m,dir,k,j,i) += aka_.d_view(dir,n)*forc_real - akb_.d_view(dir,n)*forc_imag;  // NOLINT(whitespace/line_length)
         }
       });
     }
-
   } // end of else condition on mag_flag
   if (global_variable::my_rank == 0) {
     std::cout << "a_vecp_ computed." << std::endl;
     std::cout << "Now setting avec amplitude inside r_in to zero" << std::endl;
   }
-  if(r_in > 0.0){
+  if(r_in > 0.0) {
     par_for("a_vecp_amp",DevExeSpace(),0,nmb-1,0,ncells3-1,0,ncells2-1,0,ncells1-1,
     KOKKOS_LAMBDA(int m, int k, int j, int i) {
       Real x1v = CellCenterX(i-is, nx1, size.d_view(m).x1min, size.d_view(m).x1max);
@@ -456,18 +454,17 @@ TaskStatus MagInit::InitializeAVecModes(int stage) {
       for (int dir = 0; dir < no_dir; dir ++){
         if (rad < r_in_) {
           a_vecp_(m,dir,k,j,i) = 0.0;
-        } 
-        else if (rad < amin_*r_in_) {
+        } else if (rad < amin_*r_in_) {
           Real fac_smooth = SQR(sin((rad-r_in_)/r_in_/(amin_-1.0)*M_PI/2.0));
           a_vecp_(m,dir,k,j,i) *= fac_smooth;
         }
-      } 
+      }
     });
   }
   return TaskStatus::complete;
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn Now we initialize the magnetic field using the vector potential
 
 TaskStatus MagInit::InitMagField(int stage) {
@@ -614,4 +611,4 @@ TaskStatus MagInit::InitMagField(int stage) {
 }
 
 
-#endif  // SRCTERMS_MAG_INIT_HPP_
+#endif  // PGEN_MAG_INIT_HPP_

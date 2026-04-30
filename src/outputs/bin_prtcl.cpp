@@ -1,8 +1,8 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // AthenaXXX astrophysical plasma code
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 //! \file bin_prtcl.cpp
 //! \brief writes particle data with grid quantities in binary format for analysis.
 //! Binary format consists of:
@@ -31,7 +31,7 @@
 #include "particles/particles.hpp"
 #include "outputs.hpp"
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ctor: also calls BaseTypeOutput base class constructor
 
 ParticleBinaryOutput::ParticleBinaryOutput(ParameterInput *pin, Mesh *pm,
@@ -39,30 +39,30 @@ ParticleBinaryOutput::ParticleBinaryOutput(ParameterInput *pin, Mesh *pm,
   BaseTypeOutput(pin, pm, op) {
   // create new directory for this output
   mkdir("pbin",0775);
-  
+
   // Parse variable specification
   ParseVariableSpec(pin, pm);
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ParseVariableSpec: Parse user-specified variables for output
 // Supports predefined sets (hydro_w, mhd_w_bcc) and custom lists
 
 void ParticleBinaryOutput::ParseVariableSpec(ParameterInput *pin, Mesh *pm) {
   bool is_mhd = (pm->pmb_pack->pmhd != nullptr);
   std::string variable = out_params.variable;
-  
+
   // Trim whitespace from variable string
   variable.erase(0, variable.find_first_not_of(" \t"));
   variable.erase(variable.find_last_not_of(" \t") + 1);
-  
+
   // Debug: print the detected variable
   if (global_variable::my_rank == 0) {
-    std::cout << "Particle binary output: detected variable = '" << variable << "'" << std::endl;
+    std::cout << "Particle binary output: detected variable = '" << variable << "'" << std::endl;  // NOLINT(whitespace/line_length)
   }
-  
+
   var_names.clear();
-  
+
   // Check for predefined variable sets
   if (variable.compare("hydro_w") == 0) {
     // All primitive variables: density, pressure, velocities
@@ -115,7 +115,7 @@ void ParticleBinaryOutput::ParseVariableSpec(ParameterInput *pin, Mesh *pm) {
   } else if (variable.compare("prtcl_custom") == 0) {
     // Custom list - read from prtcl_vars parameter
     std::string custom_vars = pin->GetString(out_params.block_name, "prtcl_vars");
-    
+
     // Parse comma-separated list
     std::stringstream ss(custom_vars);
     std::string varname;
@@ -131,12 +131,12 @@ void ParticleBinaryOutput::ParseVariableSpec(ParameterInput *pin, Mesh *pm) {
     // Treat as single variable name
     var_names.push_back(variable);
   }
-  
+
   ngriddata = var_names.size();
-  
+
   // Print info about selected variables
   if (global_variable::my_rank == 0) {
-    std::cout << "Particle binary output '" << out_params.block_name 
+    std::cout << "Particle binary output '" << out_params.block_name
               << "' will include " << ngriddata << " grid variables:" << std::endl;
     for (int i = 0; i < ngriddata; ++i) {
       std::cout << "  [" << i << "] " << var_names[i] << std::endl;
@@ -144,7 +144,7 @@ void ParticleBinaryOutput::ParseVariableSpec(ParameterInput *pin, Mesh *pm) {
   }
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // ParticleBinaryOutput::LoadOutputData()
 // Copies particle data and interpolates grid data to particle locations
 
@@ -152,7 +152,7 @@ void ParticleBinaryOutput::LoadOutputData(Mesh *pm) {
   particles::Particles *pp = pm->pmb_pack->ppart;
   npout_thisrank = pm->nprtcl_thisrank;
   npout_total = pm->nprtcl_total;
-  
+
   Kokkos::realloc(outpart_rdata, pp->nrdata, npout_thisrank);
   Kokkos::realloc(outpart_idata, pp->nidata, npout_thisrank);
 
@@ -222,14 +222,14 @@ void ParticleBinaryOutput::LoadOutputData(Mesh *pm) {
       h_var_codes(v) = -999;  // Unknown variable
     }
   }
-  
+
   // Copy variable codes to device
   auto var_codes = Kokkos::create_mirror_view_and_copy(DevMemSpace(), h_var_codes);
   int n_vars = ngriddata;
-  
+
   // Capture mb_gid for device kernel
   auto &mb_gid = pm->pmb_pack->pmb->mb_gid;
-  
+
   // Interpolate grid data to particle positions (all on device)
   par_for("interpolate_grid_bin", DevExeSpace(), 0, (npout_thisrank-1),
   KOKKOS_LAMBDA(const int p) {
@@ -270,12 +270,12 @@ void ParticleBinaryOutput::LoadOutputData(Mesh *pm) {
       // Get commonly needed grid values
       Real density = w0(m, IDN, k, j, i);
       Real pressure = w0(m, IEN, k, j, i);
-      
+
       // Compute each requested variable
       for (int v=0; v<n_vars; ++v) {
         Real value = 0.0;
         int code = var_codes(v);
-        
+
         // Positive codes: direct indices from athena.hpp (IDN, IEN, IVX, etc.)
         // Negative codes: derived quantities requiring computation
         if (code >= 0) {
@@ -304,7 +304,7 @@ void ParticleBinaryOutput::LoadOutputData(Mesh *pm) {
             }
           }
         }
-        
+
         d_outpart_griddata(v, p) = value;
       }
     } else {
@@ -319,7 +319,7 @@ void ParticleBinaryOutput::LoadOutputData(Mesh *pm) {
   Kokkos::deep_copy(outpart_griddata, d_outpart_griddata);
 }
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void ParticleBinaryOutput::WriteOutputFile(Mesh *pm)
 //! \brief Writes particle data with grid quantities in binary format.
 //!
@@ -368,7 +368,7 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   partfile.Open(fname.c_str(), IOWrapper::FileMode::write);
 
   particles::Particles *pp = pm->pmb_pack->ppart;
-  
+
   // Write header (variable size: 64 bytes + 16*ngriddata bytes)
   if (global_variable::my_rank == 0) {
     int64_t header_int[5];
@@ -377,35 +377,35 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     header_int[2] = static_cast<int64_t>(pp->nrdata);
     header_int[3] = static_cast<int64_t>(pp->nidata);
     header_int[4] = static_cast<int64_t>(ngriddata);
-    
+
     double header_real[3];
     header_real[0] = pm->time;
     header_real[1] = pm->dt;
     header_real[2] = static_cast<double>(pm->ncycle);
-    
+
     // Write integer header (5 int64_t = 40 bytes)
-    if (partfile.Write_any_type(header_int, 5*sizeof(int64_t), "byte") 
+    if (partfile.Write_any_type(header_int, 5*sizeof(int64_t), "byte")
         != 5*sizeof(int64_t)) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
           << std::endl << "header not written correctly to particle binary file"
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     // Write real header (3 double = 24 bytes)
-    if (partfile.Write_any_type(header_real, 3*sizeof(double), "byte") 
+    if (partfile.Write_any_type(header_real, 3*sizeof(double), "byte")
         != 3*sizeof(double)) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
           << std::endl << "header not written correctly to particle binary file"
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     // Write variable names (16 bytes each, null-padded)
     for (int i = 0; i < ngriddata; ++i) {
       char varname[16];
       std::memset(varname, 0, 16);
-      std::strncpy(varname, var_names[i].c_str(), 15);  // Leave space for null terminator
+      std::strncpy(varname, var_names[i].c_str(), 15);  // Leave space for null terminator  // NOLINT(whitespace/line_length)
       if (partfile.Write_any_type(varname, 16, "byte") != 16) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
             << std::endl << "variable name not written correctly to particle binary file"
@@ -414,7 +414,7 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
       }
     }
   }
-  header_offset = 5*sizeof(int64_t) + 3*sizeof(double) + 16*ngriddata;  // 64 + 16*ngriddata bytes
+  header_offset = 5*sizeof(int64_t) + 3*sizeof(double) + 16*ngriddata;  // 64 + 16*ngriddata bytes  // NOLINT(whitespace/line_length)
 
   // Calculate offset for each rank's data
   std::vector<int> rank_offset(global_variable::nranks, 0);
@@ -436,10 +436,10 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_rdata(n,p));
     }
-    
-    std::size_t myoffset = header_offset + 
+
+    std::size_t myoffset = header_offset +
                            rank_offset[global_variable::my_rank]*real_datasize;
-    
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double")
           != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -447,7 +447,7 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
@@ -467,10 +467,10 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       idata[p] = static_cast<int32_t>(outpart_idata(n,p));
     }
-    
-    std::size_t myoffset = header_offset + 
+
+    std::size_t myoffset = header_offset +
                            rank_offset[global_variable::my_rank]*int_datasize;
-    
+
     if (partfile.Write_any_type_at_all(&(idata[0]), npout_min, myoffset, "int")
           != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -478,7 +478,7 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += int_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {
@@ -498,10 +498,10 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
     for (int p=0; p<npout_thisrank; ++p) {
       rdata[p] = static_cast<double>(outpart_griddata(n,p));
     }
-    
-    std::size_t myoffset = header_offset + 
+
+    std::size_t myoffset = header_offset +
                            rank_offset[global_variable::my_rank]*real_datasize;
-    
+
     if (partfile.Write_any_type_at_all(&(rdata[0]), npout_min, myoffset, "double")
           != npout_min) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -509,7 +509,7 @@ void ParticleBinaryOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
           << std::endl;
       std::exit(EXIT_FAILURE);
     }
-    
+
     myoffset += real_datasize*npout_min;
     int nremain = npout_thisrank - npout_min;
     if (nremain > 0) {

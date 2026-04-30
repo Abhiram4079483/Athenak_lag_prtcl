@@ -1,14 +1,14 @@
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 // Athena astrophysical MHD code (Kokkos version)
 // Copyright(C) 2020 James M. Stone <jmstone@ias.edu> and the Athena code team
 // Licensed under the 3-clause BSD License (the "LICENSE")
-//========================================================================================
-//////////////////////////////////// Athena Main Program /////////////////////////////////
+//========================================================================================  // NOLINT(whitespace/line_length)
+//////////////////////////////////// Athena Main Program /////////////////////////////////  // NOLINT(whitespace/line_length)
 //! \file main.cpp
 //! \brief Athena main program
 //!
 //! Based on the Athena (Cambridge version) and Athena++ MHD codes. Athena originally was
-//! written in 2002-2005 by Jim Stone, Tom Gardiner, and Peter Teuben, with many important
+//! written in 2002-2005 by Jim Stone, Tom Gardiner, and Peter Teuben, with many important  // NOLINT(whitespace/line_length)
 //! contributions by many other developers after that, i.e. 2005-2014.
 //!
 //! Athena++ was started in Jan 2014, with the core design developed 4-7/2014 during an
@@ -21,7 +21,7 @@
 //! (which is an external dependency required for this version). It was started 6/2020
 //! during the pandemic. As part of the keep-it-simple design, only a fraction of the
 //! features of the C++ version are implemented.
-//========================================================================================
+//========================================================================================  // NOLINT(whitespace/line_length)
 
 // C/C++ headers
 #include <cstdlib>
@@ -53,7 +53,7 @@
 #include <hip/hip_runtime.h>
 #endif
 
-//----------------------------------------------------------------------------------------
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn int main(int argc, char *argv[])
 //! \brief Athena main program
 
@@ -66,7 +66,7 @@ int main(int argc, char *argv[]) {
   bool pres_flag = false;  // set to true if -p <file> argument is on cmdline
   Real wtlim = 0;
 
-  //--- Step 1. --------------------------------------------------------------------------
+  //--- Step 1. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
   // Initialize environment (must initialize MPI first, then Kokkos)
 
 #if MPI_PARALLEL_ENABLED
@@ -79,12 +79,12 @@ int main(int argc, char *argv[]) {
 #if OPENMP_PARALLEL_ENABLED
   int mpiprv;
   if (MPI_SUCCESS != MPI_Init_thread(&argc, &argv, MPI_THREAD_MULTIPLE, &mpiprv)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
               << "MPI Initialization failed." << std::endl;
     return(0);
   }
   if (mpiprv != MPI_THREAD_MULTIPLE) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
               << "MPI_THREAD_MULTIPLE must be supported for hybrid parallelization. "
               << MPI_THREAD_MULTIPLE << " : " << mpiprv
               << std::endl;
@@ -93,14 +93,14 @@ int main(int argc, char *argv[]) {
   }
 #else  // no OpenMP
   if (MPI_SUCCESS != MPI_Init(&argc, &argv)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
               << "MPI Initialization failed." << std::endl;
     return(0);
   }
 #endif  // OPENMP_PARALLEL_ENABLED
   // Get process id (rank) in MPI_COMM_WORLD
   if (MPI_SUCCESS != MPI_Comm_rank(MPI_COMM_WORLD, &(global_variable::my_rank))) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
               << "MPI_Comm_rank failed." << std::endl;
     MPI_Finalize();
     return(0);
@@ -108,7 +108,7 @@ int main(int argc, char *argv[]) {
 
   // Get total number of MPI processes (ranks)
   if (MPI_SUCCESS != MPI_Comm_size(MPI_COMM_WORLD, &global_variable::nranks)) {
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
               << "MPI_Comm_size failed." << std::endl;
     MPI_Finalize();
     return(0);
@@ -120,7 +120,7 @@ int main(int argc, char *argv[]) {
 
   Kokkos::initialize(argc, argv);
 
-  //--- Step 2. --------------------------------------------------------------------------
+  //--- Step 2. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
   // Check for command line options and respond.
 
   for (int i=1; i<argc; i++) {
@@ -128,7 +128,7 @@ int main(int argc, char *argv[]) {
     if (*argv[i] == '-'  && *(argv[i]+1) != '\0' && *(argv[i]+2) == '\0') {
       // check that command line options that require arguments actually have them:
       char opt_letter = *(argv[i]+1);
-      
+
       switch(opt_letter) {
         case 'c':
         case 'h':
@@ -218,7 +218,7 @@ int main(int argc, char *argv[]) {
   // print error if input or restart file not given
   if (restart_file.empty() && input_file.empty()) {
     // no input file is given
-    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
               << "Either an input or restart file must be specified." << std::endl
               << "See " << argv[0] << " -h for options and usage." << std::endl;
     Kokkos::finalize();
@@ -232,7 +232,7 @@ int main(int argc, char *argv[]) {
   // that the time taken in ProblemGenerator is also captured.
   Kokkos::Timer timer;
 
-  //--- Step 3. --------------------------------------------------------------------------
+  //--- Step 3. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
   // Construct ParameterInput object and load data either from restart or input file.
   // With MPI, the input is read by every rank in parallel using MPI-IO.
 
@@ -266,7 +266,7 @@ int main(int argc, char *argv[]) {
     }
 
     // read parameters from restart file
-    restartfile.Open(restart_file.c_str(),IOWrapper::FileMode::read,single_file_per_rank);
+    restartfile.Open(restart_file.c_str(),IOWrapper::FileMode::read,single_file_per_rank);  // NOLINT(whitespace/line_length)
     pinput->LoadFromFile(restartfile, single_file_per_rank);
     IOWrapperSizeT headeroffset = restartfile.GetPosition(single_file_per_rank);
   }
@@ -293,8 +293,8 @@ int main(int argc, char *argv[]) {
     return(0);
   }
 
-  //--- Step 4. --------------------------------------------------------------------------
-  // Construct Mesh.  Then build MeshBlockTree and add MeshBlockPack containing MeshBlocks
+  //--- Step 4. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
+  // Construct Mesh.  Then build MeshBlockTree and add MeshBlockPack containing MeshBlocks  // NOLINT(whitespace/line_length)
   // on this rank.  Latter cannot be performed in Mesh constructor since it requires
   // pointer to Mesh.
 
@@ -318,7 +318,7 @@ int main(int argc, char *argv[]) {
     return(0);
   }
 
-  //--- Step 5. --------------------------------------------------------------------------
+  //--- Step 5. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
   // Add coordinates and physics modules to MeshBlockPack, and set initial conditions.
   // Note these steps must occur after Mesh (including MeshBlocks and MeshBlockPack)
   // is fully constructed.
@@ -341,7 +341,7 @@ int main(int argc, char *argv[]) {
           std::string base_dir = prestart_file.substr(0, last_slash);
           std::string file_name = prestart_file.substr(last_slash + 1);
           char rank_dir[20];
-          std::snprintf(rank_dir, sizeof(rank_dir), "rank_%08d", global_variable::my_rank);
+          std::snprintf(rank_dir, sizeof(rank_dir), "rank_%08d", global_variable::my_rank);  // NOLINT(whitespace/line_length)
           prestart_file = base_dir + "/" + rank_dir + "/" + file_name;
         } else {
           // Path already contains rank directory pattern, modify for current rank
@@ -349,24 +349,24 @@ int main(int argc, char *argv[]) {
           std::string base_dir = prestart_file.substr(0, prank_pos);
           std::string file_name = prestart_file.substr(last_slash + 1);
           char rank_dir[20];
-          std::snprintf(rank_dir, sizeof(rank_dir), "rank_%08d", global_variable::my_rank);
+          std::snprintf(rank_dir, sizeof(rank_dir), "rank_%08d", global_variable::my_rank);  // NOLINT(whitespace/line_length)
           prestart_file = base_dir + "/" + rank_dir + "/" + file_name;
         }
       }
-      
+
       // Open particle restart file
-      prestartfile.Open(prestart_file.c_str(), IOWrapper::FileMode::read, single_file_per_rank);
+      prestartfile.Open(prestart_file.c_str(), IOWrapper::FileMode::read, single_file_per_rank);  // NOLINT(whitespace/line_length)
       if (global_variable::my_rank == 0) {
         std::cout << "Loading particle restart: " << prestart_file << std::endl;
       }
     }
-    
+
     // read ICs from restart file using ProblemGenerator constructor for restarts
     pmesh->pgen = std::make_unique<ProblemGenerator>(pinput,
                                                      pmesh,
                                                      restartfile,
                                                      single_file_per_rank,
-                                                     pres_flag ? &prestartfile : nullptr);
+                                                     pres_flag ? &prestartfile : nullptr);  // NOLINT(whitespace/line_length)
     restartfile.Close(single_file_per_rank);
     if (pres_flag) {
       prestartfile.Close(single_file_per_rank);
@@ -374,7 +374,7 @@ int main(int argc, char *argv[]) {
   }
   pmesh->FinalizeParticleDataStructures(pinput);
 
-  //--- Step 6. --------------------------------------------------------------------------
+  //--- Step 6. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
   // Construct Driver and Outputs. Actual outputs (including initial conditions) are made
   // in Driver.Initialize(). Add wall clock timer to Driver if necessary.
 
@@ -384,7 +384,7 @@ int main(int argc, char *argv[]) {
 
 
 
-  //--- Step 7. --------------------------------------------------------------------------
+  //--- Step 7. --------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
   // Execute Driver.
   //    1. Initial conditions set in Driver::Initialize()
   //    2. TaskList(s) executed in Driver::Execute()

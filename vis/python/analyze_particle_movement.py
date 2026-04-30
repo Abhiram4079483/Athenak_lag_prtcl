@@ -103,10 +103,12 @@ def analyze(directories, fstart, fend, basename, ptag_filter,
                         n_available, size=n_sample, replace=False)
                     random_sample_tags = available_tags[sample_indices]
                     ptag_filter = random_sample_tags.tolist()
-                    print(f"  Randomly sampled {
-                          n_sample} particles from {n_available} total")
-                    print(f"  Selected PTAGs: {sorted(ptag_filter)[:10]}{
-                          '...' if len(ptag_filter) > 10 else ''}")
+                    print(
+                        f"  Randomly sampled {n_sample} particles "
+                        f"from {n_available} total")
+                    print(
+                        f"  Selected PTAGs: {sorted(ptag_filter)[:10]}"
+                        f"{'...' if len(ptag_filter) > 10 else ''}")
                 else:
                     print(f"  Warning: No PTAG data found in {first_file}")
 
@@ -122,8 +124,9 @@ def analyze(directories, fstart, fend, basename, ptag_filter,
                 positions = data['positions'][mask]
                 filtered_ptags = data['ptag'][mask]
                 n_filtered = np.sum(mask)
-                print(f"  Step {step_num}: time={data['time']:.6e}, {
-                      n_filtered}/{data['nparticles']} particles (filtered)")
+                print(
+                    f"  Step {step_num}: time={data['time']:.6e}, "
+                    f"{n_filtered}/{data['nparticles']} particles (filtered)")
 
                 if verbose and n_filtered > 0:
                     print("    Tagged particle positions:")
@@ -131,8 +134,9 @@ def analyze(directories, fstart, fend, basename, ptag_filter,
                     for idx in sort_idx:
                         ptag = filtered_ptags[idx]
                         pos = positions[idx]
-                        print(f"      PTAG {ptag:6d}: x={pos[0]:18.15f}, y={
-                              pos[1]:18.15f}, z={pos[2]:18.15f}")
+                        print(
+                            f"      PTAG {ptag:6d}: x={pos[0]:18.15f}, "
+                            f"y={pos[1]:18.15f}, z={pos[2]:18.15f}")
 
                 if n_filtered > 0:
                     for idx, ptag in enumerate(filtered_ptags):
@@ -140,15 +144,19 @@ def analyze(directories, fstart, fend, basename, ptag_filter,
                             first_positions[ptag] = (positions[idx].copy(), data['time'])
                         last_positions[ptag] = (positions[idx].copy(), data['time'])
             else:
-                print(f"  Step {step_num}: time={data['time']:.6e}, {
-                      data['nparticles']} particles")
+                print(
+                    f"  Step {step_num}: time={data['time']:.6e}, "
+                    f"{data['nparticles']} particles")
 
         # Summary
         if verbose_summary and len(first_positions) > 0:
             print(f"\n=== Particle Displacement Summary for {directory} ===")
             print(f"Displacement threshold: {displacement_threshold:.6f}")
-            print(f"{'PTAG':>6s} | {'Time Start':>14s} | {'Time End':>14s} | {'Delta t':>14s} | {  # noqa: E501
-                  'dx':>18s} | {'dy':>18s} | {'dz':>18s} | {'|disp|':>18s} | {'Moved?':>7s}")  # noqa: E501
+            print(
+                f"{'PTAG':>6s} | {'Time Start':>14s} | "
+                f"{'Time End':>14s} | {'Delta t':>14s} | "
+                f"{'dx':>18s} | {'dy':>18s} | {'dz':>18s} | "
+                f"{'|disp|':>18s} | {'Moved?':>7s}")
             particles_moved = 0
             total_particles = len(first_positions)
             for ptag in sorted(first_positions.keys()):
@@ -162,14 +170,20 @@ def analyze(directories, fstart, fend, basename, ptag_filter,
                 moved = 'YES' if displacement >= displacement_threshold else 'NO'
                 if displacement >= displacement_threshold:
                     particles_moved += 1
-                print(f"{ptag:6d} | {time_start:14.6e} | {time_end:14.6e} | {dt:14.6e} | {
-                      dx:18.15f} | {dy:18.15f} | {dz:18.15f} | {displacement:18.15f} | {moved:>7s}")  # noqa: E501
+                print(
+                    f"{ptag:6d} | {time_start:14.6e} | "
+                    f"{time_end:14.6e} | {dt:14.6e} | {dx:18.15f} | "
+                    f"{dy:18.15f} | {dz:18.15f} | "
+                    f"{displacement:18.15f} | {moved:>7s}")  # noqa: E501
             print()
             print(f"Total particles tracked: {total_particles}")
-            print(f"Particles moved (|disp| >= {displacement_threshold:.6f}): {
-                  particles_moved} ({100*particles_moved/total_particles:.1f}%)")
-            print(f"Particles stationary (|disp| < {displacement_threshold:.6f}): {
-                  total_particles - particles_moved} ({100*(total_particles - particles_moved)/total_particles:.1f}%)")  # noqa: E501
+            print(
+                f"Particles moved (|disp| >= {displacement_threshold:.6f}): "
+                f"{particles_moved} ({100*particles_moved/total_particles:.1f}%)")
+            print(
+                f"Particles stationary (|disp| < {displacement_threshold:.6f}): "
+                f"{total_particles - particles_moved} "
+                f"({100*(total_particles - particles_moved)/total_particles:.1f}%)")  # noqa: E501
 
 
 def main():
