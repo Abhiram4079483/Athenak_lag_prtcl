@@ -54,6 +54,11 @@ sigma = 0.2             # width of tanh profile
 vshear = 1.0            # shear velocity
 drho_rho0 = 1.0         # stratified or unstratified problem (delta rho / rho0)
 
+<particles>
+particle_type = lagrangian_mc
+target_count  = 100000
+pusher        = lagrangian_mc
+
 <output1>
 file_type  = hst       # History data dump
 dt         = 0.01      # time increment between outputs
@@ -63,3 +68,15 @@ file_type  = vtk       # Binary data dump
 variable   = hydro_w   # variables to be output
 dt         = 0.02      # time increment between outputs
 
+<output3>
+file_type  = pbin      # Particle binary data dump
+variable   = hydro_w   # grid variables sampled at particle positions
+dt         = 0.02      # time increment between outputs
+
+<output4>
+file_type  = rst       # Fluid restart dump
+dcycle     = 1000      # cycle increment between outputs
+
+<output5>
+file_type  = prst      # Particle restart dump
+dcycle     = 1000      # cycle increment between outputs

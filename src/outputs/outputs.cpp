@@ -198,6 +198,11 @@ Outputs::Outputs(ParameterInput *pin, Mesh *pm) {
         opar.variable = pin->GetString(opar.block_name, "variable");
         opar.file_id = pin->GetOrAddString(opar.block_name,"id",opar.variable);
       }
+      if (opar.file_type.compare("pbin") == 0 &&
+          pin->DoesParameterExist(opar.block_name, "variable")) {
+        opar.variable = pin->GetString(opar.block_name, "variable");
+        opar.file_id = pin->GetOrAddString(opar.block_name,"id",opar.variable);
+      }
 
       // check that pdf variables are single variables
       // raise error if variable = mhd_w, mhd_u, hydro_w, hydro_u
