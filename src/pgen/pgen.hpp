@@ -104,6 +104,7 @@ class ProblemGenerator {
       const DualArray2D<Real>& part_data,
       DvceArray2D<Real>& pr,
       DvceArray2D<int>& pi,
+      bool snap_to_cell_center,
       bool multi_d,
       bool three_d,
       const DvceArray1D<RegionSize>& mbsize,

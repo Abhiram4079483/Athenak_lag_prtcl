@@ -700,6 +700,8 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
 
     auto &pr = pm->pmb_pack->ppart->prtcl_rdata;
     auto &pi = pm->pmb_pack->ppart->prtcl_idata;
+    bool snap_to_cell_center =
+      (pm->pmb_pack->ppart->pusher == ParticlesPusher::lagrangian_mc);
 
     // Call helper function to initialize particles
     InitializeParticlesFromRestart(
@@ -707,6 +709,7 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
         part_data,
         pr,
         pi,
+      snap_to_cell_center,
         pm->pmb_pack->pmesh->multi_d,
         pm->pmb_pack->pmesh->three_d,
         pm->pmb_pack->pmb->mb_size.d_view,
@@ -1195,6 +1198,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
     const DualArray2D<Real>& part_data,
     DvceArray2D<Real>& pr,
     DvceArray2D<int>& pi,
+  bool snap_to_cell_center,
     bool multi_d,
     bool three_d,
     const DvceArray1D<RegionSize>& mbsize,
@@ -1215,6 +1219,7 @@ void ProblemGenerator::InitializeParticlesFromRestart(
   // Counter for particles with bad PGID values
   Kokkos::View<int, DevMemSpace> bad_pgid_count("bad_pgid_count");
   Kokkos::deep_copy(bad_pgid_count, 0);
+  const bool snap_positions = snap_to_cell_center;
 
   // actually initialize the particles
   par_for("part_init", DevExeSpace(), 0, nparticles_thispack-1,
@@ -1285,13 +1290,18 @@ void ProblemGenerator::InitializeParticlesFromRestart(
       pr(IPY,idx) = y;
       pr(IPZ,idx) = z;
     } else {
-      // set particle to zone center
-      pr(IPX,idx) = CellCenterX(ip-is, nx1, mbsize(m).x1min,
+      if (snap_positions) {
+        pr(IPX,idx) = CellCenterX(ip-is, nx1, mbsize(m).x1min,
                                   mbsize(m).x1max);
-      pr(IPY,idx) = CellCenterX(jp-js, nx2, mbsize(m).x2min,
+        pr(IPY,idx) = CellCenterX(jp-js, nx2, mbsize(m).x2min,
                                   mbsize(m).x2max);
-      pr(IPZ,idx) = CellCenterX(kp-ks, nx3, mbsize(m).x3min,
+        pr(IPZ,idx) = CellCenterX(kp-ks, nx3, mbsize(m).x3min,
                                   mbsize(m).x3max);
+      } else {
+        pr(IPX,idx) = x;
+        pr(IPY,idx) = y;
+        pr(IPZ,idx) = z;
+      }
     }
   });
 }
