@@ -22,10 +22,10 @@
 // forward declarations
 
 // constants that enumerate ParticlesPusher options
-enum class ParticlesPusher {drift, leap_frog, lagrangian_tracer, lagrangian_mc};
+enum class ParticlesPusher {drift, leap_frog, lagrangian_tracer, lagrangian_mc, ito_2};
 
 // constants that enumerate ParticleTypes
-enum class ParticleType {cosmic_ray, lagrangian_mc};
+enum class ParticleType {cosmic_ray, lagrangian_tracer};
 
 //----------------------------------------------------------------------------------------
 //! \struct ParticlesTaskIDs
@@ -92,7 +92,9 @@ class Particles {
 
   // ... for particle pushers
   void PushDrift();
+  void PushLagrangianTracer();
   void PushLagrangianMC();
+  void PushIto2();
 
  private:
   MeshBlockPack* pmy_pack;  // ptr to MeshBlockPack containing this Particles

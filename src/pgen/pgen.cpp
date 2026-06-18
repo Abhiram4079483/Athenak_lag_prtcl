@@ -13,6 +13,7 @@
 #include <utility>
 #include <algorithm>
 #include <cstdio>
+#include <cmath>
 
 #include "athena.hpp"
 #include "geodesic-grid/geodesic_grid.hpp"
@@ -30,6 +31,23 @@
 #include "pgen.hpp"
 #include "particles/particles.hpp"
 #include "coordinates/cell_locations.hpp"
+
+namespace {
+KOKKOS_INLINE_FUNCTION
+Real PGenUniform01(const int64_t base_seed, const int gid, const int zone_index,
+                   const int particle_index, const int stream) {
+  uint64_t z = static_cast<uint64_t>(base_seed);
+  z += static_cast<uint64_t>(gid) * 0x9e3779b97f4a7c15ULL;
+  z += static_cast<uint64_t>(zone_index) * 0xbf58476d1ce4e5b9ULL;
+  z += static_cast<uint64_t>(particle_index + 1) * 0x94d049bb133111ebULL;
+  z += static_cast<uint64_t>(stream) * 0x4f1bbcdcBfa540abULL;
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  z = z ^ (z >> 31);
+  return static_cast<Real>(z >> 11) *
+         static_cast<Real>(1.0 / 9007199254740992.0);
+}
+} // namespace
 
 //----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 // default constructor, calls pgen function.
@@ -1031,6 +1049,140 @@ void ProblemGenerator::CallProblemGenerator(ParameterInput *pin, bool is_restart
   }
 #endif
   return;
+}
+
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
+// InitializeLagrangianParticles
+// Mass- or volume-weighted fresh-run particle placement for Lagrangian tracer pgens.
+
+void ProblemGenerator::InitializeLagrangianParticles(ParameterInput *pin,
+                                                     const DvceArray5D<Real>& u0) {
+  MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
+  if (pmbp->ppart == nullptr) {
+    return;
+  }
+
+  auto &indcs = pmy_mesh_->mb_indcs;
+  auto &mbsize = pmbp->pmb->mb_size;
+  auto &mblev = pmbp->pmb->mb_lev;
+  auto gids = pmbp->gids;
+  int is = indcs.is;
+  int js = indcs.js;
+  int ks = indcs.ks;
+  int nx1 = indcs.nx1;
+  int nx2 = indcs.nx2;
+  int nx3 = indcs.nx3;
+  const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
+  const int nkji = nx3*nx2*nx1;
+  const int nji  = nx2*nx1;
+
+  bool uniform_by_volume = pin->GetOrAddBoolean("particles","uniform_by_volume",false);
+  bool random_positions = pin->GetOrAddBoolean("particles","random_positions",true);
+  int64_t pos_init_seed = pin->GetOrAddInteger("particles","pos_init_seed",280496);
+
+  Real total_weight = 0.0;
+  Kokkos::parallel_reduce("pgen_lagrangian_particle_weight",
+  Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+  KOKKOS_LAMBDA(const int &idx, Real &weight_sum) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+
+    Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+    Real zone_weight = uniform_by_volume ? vol : u0(m,IDN,k,j,i)*vol;
+    weight_sum += zone_weight;
+  }, total_weight);
+
+  Real total_weight_thispack = total_weight;
+#if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, &total_weight, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+#endif
+
+  if (total_weight <= 0.0) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "Cannot initialize Lagrangian particles with "
+              << "non-positive total weight." << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+
+  Real target_nparticles = pin->GetOrAddReal("particles","target_count",100000.0);
+  Real weight_per_particle = total_weight / target_nparticles;
+
+  DualArray2D<int> nparticles_per_zone("partperzone", nmkji,2);
+  par_for("lagrangian_particle_count", DevExeSpace(), 0,nmkji-1,
+  KOKKOS_LAMBDA(int idx) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+
+    Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+    Real zone_weight = uniform_by_volume ? vol : u0(m,IDN,k,j,i)*vol;
+    Real nppc = zone_weight / weight_per_particle;
+    int nparticles = static_cast<int>(nppc);
+    Real frac = nppc - static_cast<Real>(nparticles);
+    if (PGenUniform01(pos_init_seed, gids + m, idx, 0, 0) < frac) {
+      nparticles += 1;
+    }
+    nparticles_per_zone.d_view(idx,0) = nparticles;
+  });
+
+  nparticles_per_zone.template modify<DevExeSpace>();
+  nparticles_per_zone.template sync<HostMemSpace>();
+  int nparticles_thispack = 0;
+  for (int i=0; i<nmkji; ++i) {
+    nparticles_per_zone.h_view(i,1) = nparticles_thispack;
+    nparticles_thispack += nparticles_per_zone.h_view(i,0);
+  }
+  nparticles_per_zone.template modify<HostMemSpace>();
+  nparticles_per_zone.template sync<DevMemSpace>();
+
+  std::cout << "total particle initialization weight across domain: " << total_weight
+            <<  ", total weight in pack: " << total_weight_thispack
+            << ", target nparticles: " << target_nparticles
+            << ", nparticles in pack: " << nparticles_thispack << std::endl;
+
+  pmbp->ppart->ReallocateParticles(nparticles_thispack);
+  auto &pr = pmbp->ppart->prtcl_rdata;
+  auto &pi = pmbp->ppart->prtcl_idata;
+
+  par_for("lagrangian_part_init", DevExeSpace(), 0,nmkji-1,
+  KOKKOS_LAMBDA(int idx) {
+    int m = (idx)/nkji;
+    int k = (idx - m*nkji)/nji;
+    int j = (idx - m*nkji - k*nji)/nx1;
+    int i = (idx - m*nkji - k*nji - j*nx1) + is;
+    k += ks;
+    j += js;
+
+    int nparticles_in_zone = nparticles_per_zone.d_view(idx,0);
+    int starting_index = nparticles_per_zone.d_view(idx,1);
+
+    for (int p=0; p<nparticles_in_zone; ++p) {
+      int pidx = p + starting_index;
+      Real rx = random_positions ? PGenUniform01(pos_init_seed, gids + m, idx, p, 1) - 0.5
+                                  : 0.0;
+      Real ry = random_positions ? PGenUniform01(pos_init_seed, gids + m, idx, p, 2) - 0.5
+                                  : 0.0;
+      Real rz = random_positions ? PGenUniform01(pos_init_seed, gids + m, idx, p, 3) - 0.5
+                                  : 0.0;
+
+      pi(PGID,pidx) = gids + m;
+      pi(PLASTMOVE,pidx) = 0;
+      pi(PLASTLEVEL,pidx) = mblev.d_view(m);
+      pr(IPX,pidx) = CellCenterX(i-is, nx1, mbsize.d_view(m).x1min,
+                                 mbsize.d_view(m).x1max) + rx*mbsize.d_view(m).dx1;
+      pr(IPY,pidx) = CellCenterX(j-js, nx2, mbsize.d_view(m).x2min,
+                                 mbsize.d_view(m).x2max) + ry*mbsize.d_view(m).dx2;
+      pr(IPZ,pidx) = CellCenterX(k-ks, nx3, mbsize.d_view(m).x3min,
+                                 mbsize.d_view(m).x3max) + rz*mbsize.d_view(m).dx3;
+    }
+  });
 }
 
 //----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)

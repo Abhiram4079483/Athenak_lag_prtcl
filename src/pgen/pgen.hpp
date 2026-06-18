@@ -12,6 +12,7 @@
 #include <memory>
 #include <vector>
 
+#include "athena.hpp"
 #include "geodesic-grid/spherical_grid.hpp"
 #include "parameter_input.hpp"
 
@@ -112,6 +113,8 @@ class ProblemGenerator {
       const RegionIndcs& indcs,
       const DvceArray2D<BoundaryFlag>& mb_bcs,
       Real min_rad);
+
+  void InitializeLagrangianParticles(ParameterInput *pin, const DvceArray5D<Real>& u0);
 
  private:
   bool single_file_per_rank; // for restart file naming
