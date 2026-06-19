@@ -28,6 +28,11 @@
 #include "units/units.hpp"
 #include "marching_cubes_area.hpp" 
 
+// [PARTICLES] headers for Lagrangian tracer particles + per-cell RNG
+#include "particles/particles.hpp"
+#include <Kokkos_Random.hpp>
+#include <string>
+
 #include "globals.hpp"       // for global_variable::my_rank in diagnostic
 #if MPI_PARALLEL_ENABLED
 #include <mpi.h>             // for MPI_Allreduce
@@ -155,7 +160,12 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         // Adding perturbations to vy. The perturbation is a sum of sine functions with different wavelengths.
         // wavenumbers are k_n = 2n*pi/L_x, where n = 5,10,18,25,32.
         Real perturb_x = sin(2.0*5.0*M_PI*x1v/L_x)+sin(2.0*10.0*M_PI*x1v/L_x)+sin(2.0*18.0*M_PI*x1v/L_x)+sin(2.0*25.0*M_PI*x1v/L_x)+sin(2.0*32.0*M_PI*x1v/L_x);
-        Real perturb_z = sin(2.0*5.0*M_PI*x3v/L_z)+sin(2.0*10.0*M_PI*x3v/L_z)+sin(2.0*18.0*M_PI*x3v/L_z)+sin(2.0*25.0*M_PI*x3v/L_z)+sin(2.0*32.0*M_PI*x3v/L_z);
+        // [2D-SAFE] In a 2D run the single x3 cell sits at x3v=0, so every sin() below
+        // evaluates to 0 and the vy perturbation vanishes -> the KHI is never seeded.
+        // Fall back to 1.0 in 2D; keep the full z-perturbation spectrum in 3D.
+        Real perturb_z = (nx3 > 1)
+          ? (sin(2.0*5.0*M_PI*x3v/L_z)+sin(2.0*10.0*M_PI*x3v/L_z)+sin(2.0*18.0*M_PI*x3v/L_z)+sin(2.0*25.0*M_PI*x3v/L_z)+sin(2.0*32.0*M_PI*x3v/L_z))
+          : 1.0;
         vy = -amp*2.0*vshear_delta*(perturb_x)*(perturb_z)*exp( -SQR((x2v - y_cold)/sigma) );
         vz = 0.0;
         scal = y0 - y1*tanh((x2v - y_cold)/a_char);
@@ -178,6 +188,147 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       auto &u0_ = pmbp->phydro->u0;
       pmbp->phydro->peos->PrimToCons(w0_, u0_, is, ie, js, je, ks, ke);
     } 
+
+  // ==========================================================================
+  // [PARTICLES] Initialise Lagrangian Monte-Carlo tracer particles.
+  //
+  //   IMPORTANT: pusher = lagrangian_mc is a MASS-FLUX Monte-Carlo tracer
+  //   (Genel scheme). The pusher moves each tracer cell-to-cell using the fluid
+  //   mass fluxes through the current cell's faces; it does NOT integrate a
+  //   stored velocity. The scheme's guarantee -- "in expectation the tracers
+  //   sample the same mass transport as the fluid" -- holds ONLY when tracers
+  //   are seeded proportional to MASS. So mass weighting is the correct,
+  //   validated default and is exactly what TRML mass-flux / entrainment
+  //   measurements want (equal-mass tracers => counting tracers = measuring mass).
+  //
+  //   seed_weighting (<particles>/seed_weighting), default "mass":
+  //     "mass"   -> tracer count per cell ~ rho*V  (REQUIRED for any mass-based
+  //                 statistic: flux, entrainment, mass budgets, cooled mass).
+  //     "volume" -> uniform # per cell. This BREAKS the mass-transport guarantee
+  //                 (each tracer no longer represents equal mass). Use ONLY for a
+  //                 visualization-only run where you want uniform spatial coverage
+  //                 and will not compute mass-weighted statistics. Not recommended.
+  //
+  //   Placement is at the CELL CENTRE (on-lattice): the MC pusher hops by exactly
+  //   one cell width, so cell-centred seeding keeps tracers on the natural lattice.
+  //   Co-located tracers do NOT share trajectories -- each draws its own stateless
+  //   random number (PTAG, ncycle, seed), so they de-correlate on their own.
+  //
+  //   Runs only if a <particles> block exists in the input (else ppart == nullptr).
+  //   Tags (PTAG) are assigned later by Mesh::FinalizeParticleDataStructures();
+  //   we set PGID, PLASTMOVE=0 (active), and PLASTLEVEL here.
+  // ==========================================================================
+  if (pmbp->ppart != nullptr) {
+    auto &u0_    = pmbp->phydro->u0;          // conserved vars; IDN slot = density
+    auto &mbsize = pmy_mesh_->pmb_pack->pmb->mb_size;
+    auto &mblev  = pmy_mesh_->pmb_pack->pmb->mb_lev;
+    auto gids    = pmy_mesh_->pmb_pack->gids;
+
+    int is_ = indcs.is, js_ = indcs.js, ks_ = indcs.ks;
+    int nx1 = indcs.nx1, nx2 = indcs.nx2, nx3 = indcs.nx3;
+
+    Kokkos::Random_XorShift64_Pool<> rand_pool64(pmbp->gids);
+
+    // ---- particle controls (from <particles> block) ----
+    Real target_nparticles = pin->GetOrAddReal("particles","target_count",1.0e5);
+    std::string seed_w = pin->GetOrAddString("particles","seed_weighting","mass");
+    bool mass_weight = (seed_w != std::string("volume"));  // anything != "volume" => mass
+
+    const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
+    const int nkji  = nx3*nx2*nx1;
+    const int nji   = nx2*nx1;
+
+    // ---- total weighting (mass or volume) summed over the whole domain ----
+    Real total_weight = 0.0;
+    Kokkos::parallel_reduce("pgen_pweight",
+      Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &lsum) {
+        int m = idx/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is_;
+        k += ks_; j += js_;
+        Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+        lsum += mass_weight ? (u0_(m,IDN,k,j,i) * vol) : vol;
+      }, total_weight);
+
+#if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &total_weight, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+#endif
+    Real weight_per_particle = total_weight / target_nparticles;
+
+    // ---- per-cell particle count, Monte-Carlo rounding the fractional remainder ----
+    DualArray2D<int> nparticles_per_zone("partperzone", nmkji, 2);
+    par_for("particle_count", DevExeSpace(), 0, nmkji-1,
+    KOKKOS_LAMBDA(int idx) {
+      int m = idx/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is_;
+      k += ks_; j += js_;
+      Real vol    = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+      Real weight = mass_weight ? (u0_(m,IDN,k,j,i) * vol) : vol;
+      Real nppc   = weight / weight_per_particle;
+      int  np     = static_cast<int>(nppc);
+      Real frac   = fabs(fmod(nppc, 1.0));
+      auto rng = rand_pool64.get_state();
+      if (rng.frand() < frac) np += 1;
+      rand_pool64.free_state(rng);
+      nparticles_per_zone.d_view(idx,0) = np;
+    });
+
+    // ---- host prefix-sum -> per-zone starting index in the flat particle array ----
+    nparticles_per_zone.template modify<DevExeSpace>();
+    nparticles_per_zone.template sync<HostMemSpace>();
+    int nparticles_thispack = 0;
+    for (int idx=0; idx<nmkji; ++idx) {
+      nparticles_per_zone.h_view(idx,1) = nparticles_thispack;
+      nparticles_thispack += nparticles_per_zone.h_view(idx,0);
+    }
+    nparticles_per_zone.template modify<HostMemSpace>();
+    nparticles_per_zone.template sync<DevMemSpace>();
+
+    // ---- report the REALISED count, per-pack AND domain-wide (closes the gap
+    //      between target_count and what MC rounding actually produced) ----
+    int nptot = nparticles_thispack;
+#if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &nptot, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+#endif
+    if (global_variable::my_rank == 0) {
+      std::cout << "[PARTICLES] weighting=" << (mass_weight ? "mass" : "volume")
+                << "  target=" << target_nparticles
+                << "  realised(domain)=" << nptot << std::endl;
+    }
+    std::cout << "[PARTICLES] rank-local pack count = " << nparticles_thispack << std::endl;
+
+    // ---- allocate, then place each particle at a RANDOM point inside its cell ----
+    pmy_mesh_->pmb_pack->ppart->ReallocateParticles(nparticles_thispack);
+    auto &pr = pmy_mesh_->pmb_pack->ppart->prtcl_rdata;
+    auto &pi = pmy_mesh_->pmb_pack->ppart->prtcl_idata;
+
+    par_for("part_init", DevExeSpace(), 0, nmkji-1,
+    KOKKOS_LAMBDA(int idx) {
+      int m = idx/nkji;
+      int k = (idx - m*nkji)/nji;
+      int j = (idx - m*nkji - k*nji)/nx1;
+      int i = (idx - m*nkji - k*nji - j*nx1) + is_;
+      k += ks_; j += js_;
+
+      int np    = nparticles_per_zone.d_view(idx,0);
+      int pidx0 = nparticles_per_zone.d_view(idx,1);
+
+      for (int p=0; p<np; ++p) {
+        int pidx = p + pidx0;
+        pi(PGID,pidx)       = gids + m;
+        pi(PLASTMOVE,pidx)  = 0;                 // active fresh-run tracer (docs)
+        pi(PLASTLEVEL,pidx) = mblev.d_view(m);
+        // cell centre: on-lattice for a pusher that hops by one cell width
+        pr(IPX,pidx) = CellCenterX(i-is_, nx1, mbsize.d_view(m).x1min, mbsize.d_view(m).x1max);
+        pr(IPY,pidx) = CellCenterX(j-js_, nx2, mbsize.d_view(m).x2min, mbsize.d_view(m).x2max);
+        pr(IPZ,pidx) = CellCenterX(k-ks_, nx3, mbsize.d_view(m).x3min, mbsize.d_view(m).x3max);
+      }
+    });
+  }
 
   return;
 }
