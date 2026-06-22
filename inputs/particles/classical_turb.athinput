@@ -1,0 +1,87 @@
+# AthenaK input file for classical Lagrangian tracers in the turbulence pgen
+
+<comment>
+problem   = Classical Lagrangian tracer turbulence smoke test
+
+<job>
+basename  = ClassicalTurb
+
+<mesh>
+nghost    = 2
+nx1       = 8
+x1min     = -0.5
+x1max     = 0.5
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 8
+x2min     = -0.5
+x2max     = 0.5
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 8
+x3min     = -0.5
+x3max     = 0.5
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 8
+nx2       = 8
+nx3       = 8
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.2
+nlim       = 3
+tlim       = 0.01
+ndiag      = 1
+
+<hydro>
+eos         = ideal
+reconstruct = plm
+rsolver     = hllc
+gamma       = 1.4
+
+<problem>
+
+<particles>
+particle_type     = lagrangian_mc
+target_count      = 8192
+pusher            = classical
+pos_init_seed     = 280496
+uniform_by_volume = true
+random_positions  = true
+
+<turb_driving>
+type = hydro
+tcorr = 0.1
+dedt  = 0.5
+nlow = 1
+nhigh = 3
+kpeak = 6.283185307179586
+driving_type = 0
+spect_form = 1
+dt_turb_update = 0.001
+dt_turb_thresh = 1e-6
+sol_fraction = 1.0
+
+<output1>
+file_type = bin
+variable  = hydro_w
+dt        = 0.01
+
+<output2>
+file_type = pbin
+variable  = hydro_w
+dt        = 0.01
+
+<output3>
+file_type = rst
+dt        = 0.01
+
+<output4>
+file_type = prst
+dt        = 0.01
