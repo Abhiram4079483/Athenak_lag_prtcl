@@ -152,6 +152,18 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
                       /n_unit/n_unit;
   Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()/n_unit;
 
+  // --- DEBUG: Print units on the very first iteration ---
+  static bool first_time = true;
+  if (first_time) {
+    std::cout << "\n>> DEBUG: [First Iteration] temp_unit = " << temp_unit 
+              << ", cooling_unit = " << cooling_unit 
+              << ", heating_unit = " << heating_unit << "\n" << std::endl;
+    first_time = false;
+  }
+
+  // --- DEBUG: Print before entering the parallel loop ---
+  std::cout << ">> DEBUG: Entering ISMCooling par_for loop..." << std::endl;
+
   par_for("cooling", DevExeSpace(), 0, nmb1, ks, ke, js, je, is, ie,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
     // temperature in cgs unit
@@ -165,9 +177,24 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
     Real lambda_cooling = ISMCoolFn(temp, tfloor)/cooling_unit;
     Real gamma_heating = heating_rate/heating_unit;
 
+    Real net_cooling = (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating);
+
+    int mid_i = is + (ie - is) / 2;
+    int mid_j = js + (je - js) / 2;
+    int mid_k = ks; // Safe for 2D runs
+
+    // --- DEBUG: Check values for the center cell of the first MeshBlock ---
+    if (m == 0 && k == mid_k && j == mid_j && i == mid_i) {
+      printf("   -> [Center Cell %d,%d] Temp: %e | lambda_cool: %e | gamma_heat: %e | Net (cool - heat): %e\n", 
+             i, j, temp, lambda_cooling, gamma_heating, net_cooling);
+    }
+
     u0(m,IEN,k,j,i) -= bdt * w0(m,IDN,k,j,i) *
                         (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating);
   });
+
+  // --- DEBUG: Print after exiting the parallel loop ---
+  std::cout << ">> DEBUG: Successfully exited ISMCooling par_for loop.\n" << std::endl;
 
   return;
 }

@@ -74,9 +74,9 @@ Real ISMCoolFn(Real temp, Real tfloor) {
   -22.97595951
   };
 
-  if (temp > 2.0e4 && temp < 2.005e4) {
-    printf(">> DEBUG: ISMCoolFn is running! Active cell Temp = %e\n", temp);
-  }
+  // if (temp > 2.0e4 && temp < 2.005e4) {
+  //   printf(">> DEBUG: ISMCoolFn is running! Active cell Temp = %e\n", temp);
+  // }
 
   Real logt = log10(temp);
 
