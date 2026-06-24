@@ -80,9 +80,9 @@ Real ISMCoolFn(Real temp, Real tfloor) {
 
   Real logt = log10(temp);
 
-  if (logt < log10(1.05e4) or logt > log10(.95e6)) {
-    return 0.0;
-  }
+  // if (logt < log10(1.05e4) or logt > log10(.95e6)) {
+  //   return 0.0;
+  // }
 
   // for temperatures less than 10 K, use Koyama & Inutsuka (2002)
   if (logt <= 1.0) {
