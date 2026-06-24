@@ -161,6 +161,8 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
     first_time = false;
   }
 
+  auto &size = pmy_pack->pmb->mb_size;
+
   // --- DEBUG: Print before entering the parallel loop ---
   std::cout << ">> DEBUG: Entering ISMCooling par_for loop..." << std::endl;
 
@@ -179,14 +181,36 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
 
     Real net_cooling = (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating);
 
-    int mid_i = is + (ie - is) / 2;
-    int mid_j = js + (je - js) / 2;
-    int mid_k = ks; // Safe for 2D runs
+    // int mid_i = is + (ie - is) / 2;
+    // int mid_j = js + (je - js) / 2;
+    // int mid_k = ks; // Safe for 2D runs
 
-    // --- DEBUG: Check values for the center cell of the first MeshBlock ---
-    if (m == 0 && k == mid_k && j == mid_j && i == mid_i) {
-      printf("   -> [Center Cell %d,%d] Temp: %e | lambda_cool: %e | gamma_heat: %e | Net (cool - heat): %e\n", 
-             i, j, temp, lambda_cooling, gamma_heating, net_cooling);
+    // // --- DEBUG: Check values for the center cell of the first MeshBlock ---
+    // if (m == 0 && k == mid_k && j == mid_j && i == mid_i) {
+    //   printf("   -> [Center Cell %d,%d] Temp: %e | lambda_cool: %e | gamma_heat: %e | Net (cool - heat): %e\n", 
+    //          i, j, temp, lambda_cooling, gamma_heating, net_cooling);
+    // }
+
+    Real &x1min = size.d_view(m).x1min;
+    Real &x1max = size.d_view(m).x1max;
+    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
+
+    Real &x2min = size.d_view(m).x2min;
+    Real &x2max = size.d_view(m).x2max;
+    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
+
+    // Define the exact center of the global domain based on your athinput
+    Real target_x = 0.0; 
+    Real target_y = 0.0; 
+
+    // Calculate the width of a single cell to create a "hitbox"
+    Real dx = (x1max - x1min) / indcs.nx1;
+    Real dy = (x2max - x2min) / indcs.nx2;
+
+    // --- DEBUG: Print if this cell contains the exact center coordinates ---
+    if (fabs(x1v - target_x) <= dx/2.0 && fabs(x2v - target_y) <= dy/2.0 && k == ks) {
+      printf("   -> [Center X:%.2f, Y:%.2f] Temp: %e | lambda_cool: %e | gamma_heat: %e | Net: %e\n", 
+             x1v, x2v, temp, lambda_cooling, gamma_heating, net_cooling);
     }
 
     u0(m,IEN,k,j,i) -= bdt * w0(m,IDN,k,j,i) *
