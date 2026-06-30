@@ -27,6 +27,7 @@
 #include "srcterms/ismcooling.hpp" // Included ISM cooling function
 #include "units/units.hpp"
 #include "marching_cubes_area.hpp" 
+#include "utils/random.hpp"
 
 // [PARTICLES] headers for Lagrangian tracer particles + per-cell RNG
 #include "particles/particles.hpp"
@@ -135,6 +136,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   units::Units my_unit(pin);
 
   // initialize primitive variables
+  Kokkos::Random_XorShift64_Pool<> rand_pool64(pmbp->gids);
   par_for("KHI", DevExeSpace(), 0,(pmbp->nmb_thispack-1),ks,ke,js,je,is,ie,
   KOKKOS_LAMBDA(int m, int k, int j, int i) {
 
@@ -169,6 +171,18 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         vy = -amp*2.0*vshear_delta*(perturb_x)*(perturb_z)*exp( -SQR((x2v - y_cold)/sigma) );
         vz = 0.0;
         scal = y0 - y1*tanh((x2v - y_cold)/a_char);
+    }
+
+    else if (iprob == 2) {
+      pres = p_in;
+      dens = rho0 - rho1*tanh((x2v - y_cold)/a_char);
+      vx = vshear_half + vshear_delta*tanh((x2v - y_cold)/a_char); // this makes relative shear velocity = vx_hot - vx_cold.
+      auto rand_gen = rand_pool64.get_state();  // get random number state this thread
+      Real perturb = rand_gen.frand()-0.5; // random perturbation in the range [-0.5, 0.5]
+      vy = -amp*2.0*vshear_delta*(perturb)*exp( -SQR((x2v - y_cold)/sigma) );
+      vz = 0.0;
+      scal = y0 - y1*tanh((x2v - y_cold)/a_char);
+      rand_pool64.free_state(rand_gen);  // free state for use by other threads
     }
 
     // setting primitives
