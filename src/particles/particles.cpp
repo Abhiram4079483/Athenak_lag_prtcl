@@ -51,8 +51,10 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     std::string ptype = pin->GetString("particles","particle_type");
     if (ptype.compare("cosmic_ray") == 0) {
       particle_type = ParticleType::cosmic_ray;
-    } else if (ptype.compare("lagrangian_mc") == 0) {
-      particle_type = ParticleType::lagrangian_mc;
+    } else if (ptype.compare("lagrangian_tracer") == 0 ||
+               ptype.compare("mass_tracer") == 0 ||
+               ptype.compare("lagrangian_mc") == 0) {
+      particle_type = ParticleType::lagrangian_tracer;
     } else {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                 << std::endl << "Particle type = '" << ptype << "' not recognized"
@@ -66,20 +68,43 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     std::string ppush = pin->GetString("particles","pusher");
     if (ppush.compare("drift") == 0) {
       pusher = ParticlesPusher::drift;
-      if (particle_type == ParticleType::lagrangian_mc) {
+      if (particle_type == ParticleType::lagrangian_tracer) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                   << std::endl << "Particle pusher 'drift' not allowed for lagrangian_mc"
                   << std::endl;
         std::exit(EXIT_FAILURE);
       }
-    } else if (ppush.compare("lagrangian_mc") == 0) {
+    } else if (ppush.compare("lagrangian_mc") == 0 ||
+               ppush.compare("ito_2") == 0 ||
+               ppush.compare("ito2") == 0 ||
+               ppush.compare("ito") == 0 ||
+               ppush.compare("lagrangian_tracer") == 0 ||
+               ppush.compare("classical_lagrangian") == 0 ||
+               ppush.compare("classical") == 0) {
+      if (particle_type != ParticleType::lagrangian_tracer) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "Particle pusher '" << ppush
+                  << "' requires particle_type = lagrangian_tracer"
+                  << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
       // force driver to inherit timestep from fluid by setting particle dt to max value
       dtnew = std::numeric_limits<float>::max();
-      pusher = ParticlesPusher::lagrangian_mc;
-      if (ppack->pmhd != nullptr) {
-        ppack->pmhd->SetSaveUFlxIdn();
-      } else if (ppack->phydro != nullptr) {
-        ppack->phydro->SetSaveUFlxIdn();
+      if (ppush.compare("lagrangian_mc") == 0) {
+        pusher = ParticlesPusher::lagrangian_mc;
+      } else if (ppush.compare("ito_2") == 0 ||
+                 ppush.compare("ito2") == 0 ||
+                 ppush.compare("ito") == 0) {
+        pusher = ParticlesPusher::ito_2;
+      } else {
+        pusher = ParticlesPusher::lagrangian_tracer;
+      }
+      if (pusher == ParticlesPusher::lagrangian_mc || pusher == ParticlesPusher::ito_2) {
+        if (ppack->pmhd != nullptr) {
+          ppack->pmhd->SetSaveUFlxIdn();
+        } else if (ppack->phydro != nullptr) {
+          ppack->phydro->SetSaveUFlxIdn();
+        }
       }
     } else {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
@@ -104,7 +129,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
         nidata = 2;
         break;
       }
-    case ParticleType::lagrangian_mc:
+    case ParticleType::lagrangian_tracer:
       {
         nrdata = 3;
         nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)

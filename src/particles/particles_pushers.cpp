@@ -14,6 +14,42 @@
 #include "particles.hpp"
 #include "globals.hpp"
 
+namespace {
+KOKKOS_INLINE_FUNCTION
+Real StatelessUniform01(const int tag, const int ncycle, const int64_t base_seed,
+                        const int stream) {
+  uint64_t z = static_cast<uint64_t>(base_seed);
+  z += static_cast<uint64_t>(tag) * 0x9e3779b97f4a7c15ULL;
+  z += static_cast<uint64_t>(ncycle) * 0xbf58476d1ce4e5b9ULL;
+  z += static_cast<uint64_t>(stream) * 0x94d049bb133111ebULL;
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  z = z ^ (z >> 31);
+  return static_cast<Real>(z >> 11) *
+         static_cast<Real>(1.0 / 9007199254740992.0);
+}
+
+KOKKOS_INLINE_FUNCTION
+Real LagrangianMCUniform01(const int tag, const int ncycle, const int64_t base_seed) {
+  int64_t det_seed = tag * 7919 + ncycle * 104729 + base_seed;
+  uint64_t z = static_cast<uint64_t>(det_seed);
+  z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  z = z ^ (z >> 31);
+  return static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);
+}
+
+KOKKOS_INLINE_FUNCTION
+Real Ito2Displacement(const Real pleft, const Real pright, const Real dx,
+                      const Real xi) {
+  Real cplus = pleft + pright;
+  Real cminus = pright - pleft;
+  Real variance = cplus - cminus*cminus;
+  variance = variance < 0.0 ? 0.0 : variance;
+  return dx*(cminus + sqrt(variance)*xi);
+}
+} // namespace
+
 namespace particles {
 //----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn  void Particles::ParticlesPush
@@ -27,6 +63,14 @@ TaskStatus Particles::Push(Driver *pdriver, int stage) {
 
     case ParticlesPusher::lagrangian_mc:
       PushLagrangianMC();
+      break;
+
+    case ParticlesPusher::lagrangian_tracer:
+      PushLagrangianTracer();
+      break;
+
+    case ParticlesPusher::ito_2:
+      PushIto2();
       break;
 
     default:
@@ -75,6 +119,120 @@ void Particles::PushDrift() {
       int kp = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 + ks;
       pr(IPZ,p) += 0.5*dt_*pr(IPVZ,p);
     }
+  });
+}
+
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
+//! \fn void Particles::PushLagrangianTracer
+//! \brief classical velocity-field Lagrangian tracer with cloud-in-cell interpolation.
+
+void Particles::PushLagrangianTracer() {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  int is = indcs.is;
+  int js = indcs.js;
+  int ks = indcs.ks;
+  bool &multi_d = pmy_pack->pmesh->multi_d;
+  bool &three_d = pmy_pack->pmesh->three_d;
+  auto &mbsize = pmy_pack->pmb->mb_size;
+  auto &pi = prtcl_idata;
+  auto &pr = prtcl_rdata;
+  auto &gids = pmy_pack->gids;
+  auto &mblev = pmy_pack->pmb->mb_lev;
+  auto &w0_ = (pmy_pack->phydro != nullptr)?pmy_pack->phydro->w0:pmy_pack->pmhd->w0;
+  auto dt_ = pmy_pack->pmesh->dt;
+  int nmb = pmy_pack->nmb_thispack;
+
+  par_for("part_lagrangian_tracer_update",DevExeSpace(),0,(nprtcl_thispack-1),
+  KOKKOS_LAMBDA(const int p) {
+    if (pi(PLASTMOVE,p) < 0) {
+      return;
+    }
+
+    int m = pi(PGID,p) - gids;
+    if (m < 0 || m >= nmb) {
+      pi(PLASTMOVE,p) = -1;
+      return;
+    }
+
+    int ie = is + indcs.nx1 - 1;
+    int je = js + indcs.nx2 - 1;
+    int ke = ks + indcs.nx3 - 1;
+
+    Real xidx = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 +
+                static_cast<Real>(is) - 0.5;
+    int i0 = static_cast<int>(xidx);
+    Real wx = xidx - static_cast<Real>(i0);
+    if (i0 < is - 1) {
+      i0 = is - 1;
+      wx = 0.0;
+    } else if (i0 > ie) {
+      i0 = ie;
+      wx = 0.0;
+    }
+
+    int j0 = js;
+    Real wy = 0.0;
+    if (multi_d) {
+      Real yidx = (pr(IPY,p) - mbsize.d_view(m).x2min)/mbsize.d_view(m).dx2 +
+                  static_cast<Real>(js) - 0.5;
+      j0 = static_cast<int>(yidx);
+      wy = yidx - static_cast<Real>(j0);
+      if (j0 < js - 1) {
+        j0 = js - 1;
+        wy = 0.0;
+      } else if (j0 > je) {
+        j0 = je;
+        wy = 0.0;
+      }
+    }
+
+    int k0 = ks;
+    Real wz = 0.0;
+    if (three_d) {
+      Real zidx = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 +
+                  static_cast<Real>(ks) - 0.5;
+      k0 = static_cast<int>(zidx);
+      wz = zidx - static_cast<Real>(k0);
+      if (k0 < ks - 1) {
+        k0 = ks - 1;
+        wz = 0.0;
+      } else if (k0 > ke) {
+        k0 = ke;
+        wz = 0.0;
+      }
+    }
+
+    Real vx = 0.0;
+    Real vy = 0.0;
+    Real vz = 0.0;
+    int nj = multi_d ? 2 : 1;
+    int nk = three_d ? 2 : 1;
+    for (int kk=0; kk<nk; ++kk) {
+      Real wk = (kk == 0) ? (1.0 - wz) : wz;
+      int k = k0 + kk;
+      for (int jj=0; jj<nj; ++jj) {
+        Real wj = (jj == 0) ? (1.0 - wy) : wy;
+        int j = j0 + jj;
+        for (int ii=0; ii<2; ++ii) {
+          Real wi = (ii == 0) ? (1.0 - wx) : wx;
+          int i = i0 + ii;
+          Real wght = wi*wj*wk;
+          vx += wght*w0_(m,IVX,k,j,i);
+          vy += wght*w0_(m,IVY,k,j,i);
+          vz += wght*w0_(m,IVZ,k,j,i);
+        }
+      }
+    }
+
+    pr(IPX,p) += dt_*vx;
+    if (multi_d) {
+      pr(IPY,p) += dt_*vy;
+    }
+    if (three_d) {
+      pr(IPZ,p) += dt_*vz;
+    }
+    pi(PLASTLEVEL,p) = mblev.d_view(m);
+    pi(PLASTMOVE,p) = 0;
   });
 }
 
@@ -167,17 +325,7 @@ void Particles::PushLagrangianMC() {
       flx3_left = flx3_left < 0 ? 0 : flx3_left;
       flx3_right = flx3_right < 0 ? 0 : flx3_right;
 
-      // Deterministic random seed: tag * prime1 + ncycle * prime2 + input_seed
-      // Using large primes to avoid correlations: 7919 and 104729
-      int64_t det_seed = pi(PTAG,p) * 7919 + ncycle * 104729 + rseed;
-
-      // Hash-based pseudo-random number generation (splitmix64 algorithm)
-      // Fast, stateless, device-compatible alternative to Kokkos random pool
-      uint64_t z = static_cast<uint64_t>(det_seed);
-      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-      z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-      z = z ^ (z >> 31);
-      Real rand = static_cast<Real>(z & 0x7FFFFFFFULL) / static_cast<Real>(0x80000000ULL);  // NOLINT(whitespace/line_length)
+      Real rand = LagrangianMCUniform01(pi(PTAG,p), ncycle, rseed);
 
       // save refinement level of current zone
       pi(PLASTLEVEL,p) = mblev.d_view(m);
@@ -207,6 +355,103 @@ void Particles::PushLagrangianMC() {
         pi(PLASTMOVE,p) += 6;
       }
     }
+  });
+}
+
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
+//! \fn void Particles::PushIto2
+//! \brief Continuous Ito-2 tracer using moments of the MC transition kernel.
+
+void Particles::PushIto2() {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  int is = indcs.is;
+  int js = indcs.js;
+  int ks = indcs.ks;
+  bool &multi_d = pmy_pack->pmesh->multi_d;
+  bool &three_d = pmy_pack->pmesh->three_d;
+  auto &mbsize = pmy_pack->pmb->mb_size;
+  auto &pi = prtcl_idata;
+  auto &pr = prtcl_rdata;
+  auto &gids = pmy_pack->gids;
+  auto &mblev = pmy_pack->pmb->mb_lev;
+
+  auto &u1_ = (pmy_pack->phydro != nullptr)?pmy_pack->phydro->u1:pmy_pack->pmhd->u1;
+  auto &uflxidn_ = (pmy_pack->phydro != nullptr)?
+                    pmy_pack->phydro->uflxidnsaved:pmy_pack->pmhd->uflxidnsaved;
+  auto &flx1_ = uflxidn_.x1f;
+  auto &flx2_ = uflxidn_.x2f;
+  auto &flx3_ = uflxidn_.x3f;
+
+  int ncycle = pmy_pack->pmesh->ncycle;
+  int64_t rseed = random_seed;
+  int nmb = pmy_pack->nmb_thispack;
+
+  par_for("part_ito2_update",DevExeSpace(),0,(nprtcl_thispack-1),
+  KOKKOS_LAMBDA(const int p) {
+    if (pi(PLASTMOVE,p) < 0) {
+      return;
+    }
+
+    int m = pi(PGID,p) - gids;
+    if (m < 0 || m >= nmb) {
+      pi(PLASTMOVE,p) = -1;
+      return;
+    }
+
+    int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
+    int jp = js;
+    int kp = ks;
+
+    if (multi_d) {
+      jp = (pr(IPY,p) - mbsize.d_view(m).x2min)/mbsize.d_view(m).dx2 + js;
+    }
+
+    if (three_d) {
+      kp = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 + ks;
+    }
+
+    int ie = is + indcs.nx1;
+    int je = js + indcs.nx2;
+    int ke = ks + indcs.nx3;
+    if (ip < is || ip >= ie || jp < js || jp >= je || kp < ks || kp >= ke) {
+      return;
+    }
+
+    Real mass = u1_(m,IDN,kp,jp,ip);
+    if (mass <= 0.0) {
+      return;
+    }
+
+    Real p1_left = -flx1_(m,kp,jp,ip) / mass;
+    Real p1_right = flx1_(m,kp,jp,ip+1) / mass;
+    Real p2_left = (multi_d) ? -flx2_(m,kp,jp,ip) / mass : 0.0;
+    Real p2_right = (multi_d) ? flx2_(m,kp,jp+1,ip) / mass : 0.0;
+    Real p3_left = (three_d) ? -flx3_(m,kp,jp,ip) / mass : 0.0;
+    Real p3_right = (three_d) ? flx3_(m,kp+1,jp,ip) / mass : 0.0;
+
+    p1_left = p1_left < 0.0 ? 0.0 : p1_left;
+    p1_right = p1_right < 0.0 ? 0.0 : p1_right;
+    p2_left = p2_left < 0.0 ? 0.0 : p2_left;
+    p2_right = p2_right < 0.0 ? 0.0 : p2_right;
+    p3_left = p3_left < 0.0 ? 0.0 : p3_left;
+    p3_right = p3_right < 0.0 ? 0.0 : p3_right;
+
+    constexpr Real sqrt3 = 1.7320508075688772935;
+    Real xi1 = sqrt3*(2.0*StatelessUniform01(pi(PTAG,p), ncycle, rseed, 1) - 1.0);
+    pr(IPX,p) += Ito2Displacement(p1_left, p1_right, mbsize.d_view(m).dx1, xi1);
+
+    if (multi_d) {
+      Real xi2 = sqrt3*(2.0*StatelessUniform01(pi(PTAG,p), ncycle, rseed, 2) - 1.0);
+      pr(IPY,p) += Ito2Displacement(p2_left, p2_right, mbsize.d_view(m).dx2, xi2);
+    }
+
+    if (three_d) {
+      Real xi3 = sqrt3*(2.0*StatelessUniform01(pi(PTAG,p), ncycle, rseed, 3) - 1.0);
+      pr(IPZ,p) += Ito2Displacement(p3_left, p3_right, mbsize.d_view(m).dx3, xi3);
+    }
+
+    pi(PLASTLEVEL,p) = mblev.d_view(m);
+    pi(PLASTMOVE,p) = 0;
   });
 }
 

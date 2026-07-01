@@ -51,7 +51,7 @@ void Particles::AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> t
         break;
       }
 
-    case ParticleType::lagrangian_mc:
+    case ParticleType::lagrangian_tracer:
       {
         // particle integration done in "after_timeintegrator" task list
         id.push   = tl["after_timeintegrator"]->AddTask(&Particles::Push,
@@ -70,8 +70,10 @@ void Particles::AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> t
                                                         this, id.recvp);
         id.csend  = tl["after_timeintegrator"]->AddTask(&Particles::ClearSend,
                                                         this, id.crecv);
-        id.mradj  = tl["after_timeintegrator"]->AddTask(&Particles::AdjustMeshRefinement,
-                                                        this, id.csend);
+        if (pusher == ParticlesPusher::lagrangian_mc) {
+          id.mradj = tl["after_timeintegrator"]->AddTask(&Particles::AdjustMeshRefinement,
+                                                         this, id.csend);
+        }
         break;
       }
 

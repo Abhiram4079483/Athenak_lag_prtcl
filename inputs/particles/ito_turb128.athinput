@@ -1,0 +1,90 @@
+# AthenaK input file for Ito-2 tracers in a 128^3 turbulence pgen run
+
+<comment>
+problem   = Ito-2 tracer turbulence 128^3
+
+<job>
+basename  = ItoTurb128
+
+<mesh>
+nghost    = 2
+nx1       = 128
+x1min     = -0.5
+x1max     = 0.5
+ix1_bc    = periodic
+ox1_bc    = periodic
+
+nx2       = 128
+x2min     = -0.5
+x2max     = 0.5
+ix2_bc    = periodic
+ox2_bc    = periodic
+
+nx3       = 128
+x3min     = -0.5
+x3max     = 0.5
+ix3_bc    = periodic
+ox3_bc    = periodic
+
+<meshblock>
+nx1       = 32
+nx2       = 32
+nx3       = 32
+
+<time>
+evolution  = dynamic
+integrator = rk2
+cfl_number = 0.2
+nlim       = -1
+tlim       = 0.2
+ndiag      = 10
+
+<hydro>
+eos         = ideal
+reconstruct = plm
+rsolver     = hllc
+gamma       = 1.4
+
+<problem>
+
+<particles>
+particle_type     = lagrangian_mc
+target_count      = 33554432
+pusher            = ito_2
+pos_init_seed     = 280496
+uniform_by_volume = true
+random_positions  = true
+
+<turb_driving>
+type = hydro
+tcorr = 0.1
+dedt  = 0.5
+nlow = 1
+nhigh = 5
+kpeak = 6.283185307179586
+driving_type = 0
+spect_form = 2
+expo = 1.6666666666666667
+dt_turb_update = 0.002
+dt_turb_thresh = 1e-6
+sol_fraction = 1.0
+
+<output1>
+file_type = bin
+variable  = hydro_w
+dt        = 0.05
+
+<output2>
+file_type = pbin
+variable  = hydro_w
+dt        = 0.05
+
+<output3>
+file_type = rst
+dt        = 0.05
+dt_wall   = 1200
+
+<output4>
+file_type = prst
+dt        = 0.05
+dt_wall   = 1200
