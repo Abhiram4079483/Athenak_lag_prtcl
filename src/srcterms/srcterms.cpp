@@ -164,7 +164,7 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   auto &size = pmy_pack->pmb->mb_size;
 
   // // --- DEBUG: Print before entering the parallel loop ---
-  std::cout << ">> DEBUG: Entering ISMCooling par_for loop..." << std::endl;
+  // std::cout << ">> DEBUG: Entering ISMCooling par_for loop..." << std::endl;
 
   par_for("cooling", DevExeSpace(), 0, nmb1, ks, ke, js, je, is, ie,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
