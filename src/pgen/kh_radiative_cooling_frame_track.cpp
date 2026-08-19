@@ -232,7 +232,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   //   Tags (PTAG) are assigned later by Mesh::FinalizeParticleDataStructures();
   //   we set PGID, PLASTMOVE=0 (active), and PLASTLEVEL here.
   // ==========================================================================
-  if (pmbp->ppart != nullptr) {
+if (pmbp->ppart != nullptr) {
     auto &u0_    = pmbp->phydro->u0;          // conserved vars; IDN slot = density
     auto &mbsize = pmy_mesh_->pmb_pack->pmb->mb_size;
     auto &mblev  = pmy_mesh_->pmb_pack->pmb->mb_lev;
@@ -243,16 +243,22 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 
     Kokkos::Random_XorShift64_Pool<> rand_pool64(pmbp->gids);
 
-    // ---- particle controls (from <particles> block) ----
+    // ---- particle controls ----
     Real target_nparticles = pin->GetOrAddReal("particles","target_count",1.0e5);
-    std::string seed_w = pin->GetOrAddString("particles","seed_weighting","mass");
-    bool mass_weight = (seed_w != std::string("volume"));  // anything != "volume" => mass
+
+    // ---- Custom PDF Controls (TRML Mixing Layer on Y-axis) ----
+    // You can also expose these to the .athinput file via GetOrAddReal
+    Real y0 = 0.0;     // Interface position
+    Real sigma = 0.05; // Mixing layer width
+    Real N_hot = 10.0; // High particle count baseline for hot side (y > 0)
+    Real N_cold = 1.0; // Low particle count baseline for cold side (y < 0)
+    Real N_mix = 20.0; // Intense burst of particles right at the shear layer
 
     const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
     const int nkji  = nx3*nx2*nx1;
     const int nji   = nx2*nx1;
 
-    // ---- total weighting (mass or volume) summed over the whole domain ----
+    // ---- 1. Total custom weighting summed over the whole domain ----
     Real total_weight = 0.0;
     Kokkos::parallel_reduce("pgen_pweight",
       Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
@@ -260,10 +266,15 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
         int m = idx/nkji;
         int k = (idx - m*nkji)/nji;
         int j = (idx - m*nkji - k*nji)/nx1;
-        int i = (idx - m*nkji - k*nji - j*nx1) + is_;
-        k += ks_; j += js_;
+        
+        Real y = CellCenterX(j, nx2, mbsize.d_view(m).x2min, mbsize.d_view(m).x2max);
         Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
-        lsum += mass_weight ? (u0_(m,IDN,k,j,i) * vol) : vol;
+        
+        // Custom spatial PDF based on Y-coordinate
+        Real n_pdf = (y > y0) ? N_hot : N_cold;
+        n_pdf += N_mix * exp(-(y - y0)*(y - y0) / (2.0 * sigma * sigma));
+        
+        lsum += (n_pdf * vol);
       }, total_weight);
 
 #if MPI_PARALLEL_ENABLED
@@ -271,27 +282,32 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
 #endif
     Real weight_per_particle = total_weight / target_nparticles;
 
-    // ---- per-cell particle count, Monte-Carlo rounding the fractional remainder ----
+    // ---- 2. Per-cell particle count using custom PDF ----
     DualArray2D<int> nparticles_per_zone("partperzone", nmkji, 2);
     par_for("particle_count", DevExeSpace(), 0, nmkji-1,
     KOKKOS_LAMBDA(int idx) {
       int m = idx/nkji;
       int k = (idx - m*nkji)/nji;
       int j = (idx - m*nkji - k*nji)/nx1;
-      int i = (idx - m*nkji - k*nji - j*nx1) + is_;
-      k += ks_; j += js_;
-      Real vol    = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
-      Real weight = mass_weight ? (u0_(m,IDN,k,j,i) * vol) : vol;
-      Real nppc   = weight / weight_per_particle;
-      int  np     = static_cast<int>(nppc);
-      Real frac   = fabs(fmod(nppc, 1.0));
+      
+      Real y = CellCenterX(j, nx2, mbsize.d_view(m).x2min, mbsize.d_view(m).x2max);
+      Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+      
+      Real n_pdf = (y > y0) ? N_hot : N_cold;
+      n_pdf += N_mix * exp(-(y - y0)*(y - y0) / (2.0 * sigma * sigma));
+      
+      Real nppc = (n_pdf * vol) / weight_per_particle;
+      int  np   = static_cast<int>(nppc);
+      Real frac = fabs(fmod(nppc, 1.0));
+      
       auto rng = rand_pool64.get_state();
       if (rng.frand() < frac) np += 1;
       rand_pool64.free_state(rng);
+      
       nparticles_per_zone.d_view(idx,0) = np;
     });
 
-    // ---- host prefix-sum -> per-zone starting index in the flat particle array ----
+    // ---- 3. Host prefix-sum -> per-zone starting index ----
     nparticles_per_zone.template modify<DevExeSpace>();
     nparticles_per_zone.template sync<HostMemSpace>();
     int nparticles_thispack = 0;
@@ -302,20 +318,17 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     nparticles_per_zone.template modify<HostMemSpace>();
     nparticles_per_zone.template sync<DevMemSpace>();
 
-    // ---- report the REALISED count, per-pack AND domain-wide (closes the gap
-    //      between target_count and what MC rounding actually produced) ----
     int nptot = nparticles_thispack;
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &nptot, 1, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
 #endif
     if (global_variable::my_rank == 0) {
-      std::cout << "[PARTICLES] weighting=" << (mass_weight ? "mass" : "volume")
-                << "  target=" << target_nparticles
+      std::cout << "[PARTICLES] custom_pdf target=" << target_nparticles
                 << "  realised(domain)=" << nptot << std::endl;
     }
     std::cout << "[PARTICLES] rank-local pack count = " << nparticles_thispack << std::endl;
 
-    // ---- allocate, then place each particle at a RANDOM point inside its cell ----
+    // ---- 4. Allocate and place particles (STRICTLY CELL-CENTERED) ----
     pmy_mesh_->pmb_pack->ppart->ReallocateParticles(nparticles_thispack);
     auto &pr = pmy_mesh_->pmb_pack->ppart->prtcl_rdata;
     auto &pi = pmy_mesh_->pmb_pack->ppart->prtcl_idata;
@@ -331,17 +344,34 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
       int np    = nparticles_per_zone.d_view(idx,0);
       int pidx0 = nparticles_per_zone.d_view(idx,1);
 
-      for (int p=0; p<np; ++p) {
-        int pidx = p + pidx0;
-        pi(PGID,pidx)       = gids + m;
-        pi(PLASTMOVE,pidx)  = 0;                 // active fresh-run tracer (docs)
-        pi(PLASTLEVEL,pidx) = mblev.d_view(m);
-        // cell centre: on-lattice for a pusher that hops by one cell width
-        pr(IPX,pidx) = CellCenterX(i-is_, nx1, mbsize.d_view(m).x1min, mbsize.d_view(m).x1max);
-        pr(IPY,pidx) = CellCenterX(j-js_, nx2, mbsize.d_view(m).x2min, mbsize.d_view(m).x2max);
-        pr(IPZ,pidx) = CellCenterX(k-ks_, nx3, mbsize.d_view(m).x3min, mbsize.d_view(m).x3max);
+      if (np > 0) {
+        Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+        Real cell_density = u0_(m,IDN,k,j,i);
+        
+        // Calculate the physical mass each particle in this cell must carry
+        Real particle_mass = (cell_density * vol) / static_cast<Real>(np);
+
+        for (int p=0; p<np; ++p) {
+          int pidx = p + pidx0;
+          pi(PGID,pidx)       = gids + m;
+          
+          // Must explicitly be 0 for active fresh-run MC tracers
+          pi(PLASTMOVE,pidx)  = 0;               
+          pi(PLASTLEVEL,pidx) = mblev.d_view(m);
+          
+          // NO RANDOM SCATTER: Particles must remain perfectly on-lattice 
+          // because MC jumps are exactly one cell width.
+          pr(IPX,pidx) = CellCenterX(i-is_, nx1, mbsize.d_view(m).x1min, mbsize.d_view(m).x1max);
+          pr(IPY,pidx) = CellCenterX(j-js_, nx2, mbsize.d_view(m).x2min, mbsize.d_view(m).x2max);
+          pr(IPZ,pidx) = CellCenterX(k-ks_, nx3, mbsize.d_view(m).x3min, mbsize.d_view(m).x3max);
+
+          // Assign the specific mass/weight to the particle
+          // NOTE: See the warning below regarding IPM
+          // pr(IPM, pidx) = particle_mass; 
+        }
       }
     });
+  
   }
 
   return;
