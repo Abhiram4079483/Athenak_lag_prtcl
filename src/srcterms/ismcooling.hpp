@@ -36,7 +36,7 @@ Real ISMCoolFn(Real temp,Real tfloor) {
   Real logt = log10(temp);
 
     //PS: set a cooling floor below 1.e4 K and above 1.e6 K
-  if (logt < log10(1.05e4) or logt > log10(.95e6)) {
+  if (logt < log10(1.05e4) or logt > log10(.95e7)) {
     return 0.0;
   } 
   

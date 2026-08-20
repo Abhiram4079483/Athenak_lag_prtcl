@@ -249,10 +249,10 @@ if (pmbp->ppart != nullptr) {
     // ---- Custom PDF Controls (TRML Mixing Layer on Y-axis) ----
     // You can also expose these to the .athinput file via GetOrAddReal
     Real y0 = 0.0;     // Interface position
-    Real sigma = 0.05; // Mixing layer width
-    Real N_hot = 10.0; // High particle count baseline for hot side (y > 0)
-    Real N_cold = 1.0; // Low particle count baseline for cold side (y < 0)
-    Real N_mix = 20.0; // Intense burst of particles right at the shear layer
+    Real sigma = 0.1; // Mixing layer width
+    Real N_hot = 8.0; // High particle count baseline for hot side (y > 0)
+    Real N_cold = 2.0; // Low particle count baseline for cold side (y < 0)
+    Real N_mix = 12.0; // Intense burst of particles right at the shear layer
 
     const int nmkji = (pmbp->nmb_thispack)*nx3*nx2*nx1;
     const int nkji  = nx3*nx2*nx1;
