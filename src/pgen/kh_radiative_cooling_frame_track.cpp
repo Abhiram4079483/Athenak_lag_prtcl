@@ -367,10 +367,47 @@ if (pmbp->ppart != nullptr) {
 
           // Assign the specific mass/weight to the particle
           // NOTE: See the warning below regarding IPM
-          // pr(IPM, pidx) = particle_mass; 
+          pr(IPM, pidx) = particle_mass; 
         }
       }
     });
+
+    Real total_particle_mass = 0.0;
+    
+    // Sum the mass of all local particles on this rank
+    Kokkos::parallel_reduce("check_particle_mass",
+      Kokkos::RangePolicy<>(DevExeSpace(), 0, nparticles_thispack),
+      KOKKOS_LAMBDA(const int &p, Real &lsum) {
+        lsum += pr(IPM, p);
+      }, total_particle_mass);
+
+    Real total_fluid_mass = 0.0;
+    
+    // Sum the Eulerian fluid mass on this rank
+    Kokkos::parallel_reduce("check_fluid_mass",
+      Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &lsum) {
+        int m = idx/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is_;
+        k += ks_; j += js_;
+        
+        Real vol = mbsize.d_view(m).dx1 * mbsize.d_view(m).dx2 * mbsize.d_view(m).dx3;
+        lsum += u0_(m,IDN,k,j,i) * vol;
+      }, total_fluid_mass);
+
+#if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &total_particle_mass, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &total_fluid_mass, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+#endif
+
+    if (global_variable::my_rank == 0) {
+      std::cout << "[SANITY CHECK] Fluid Mass = " << total_fluid_mass 
+                << " | Tracer Mass = " << total_particle_mass 
+                << " | Diff = " << fabs(total_fluid_mass - total_particle_mass) 
+                << std::endl;
+    }
   
   }
 
