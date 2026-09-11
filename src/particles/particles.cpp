@@ -132,7 +132,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     case ParticleType::lagrangian_tracer:
       {
         //nrdata = 3;
-        nrdata = 4; // incresed to 4 to store particle mass/weight for lagrangian_mc and ito_2
+        nrdata = 7; // incresed to 7 to store particle mass/weight for lagrangian_mc and ito_2
         nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)
         // gid, ptag, lastmove, lastlevel
         // lastmove:
