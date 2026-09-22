@@ -43,7 +43,7 @@
 //! \fn
 //  \brief Problem Generator for KHI with radiative cooling
 
-Real pressure, density_hot, density_cold, velocityx_hot, velocityx_cold, scalar_hot, scalar_cold; // global variables for the boundary function
+Real pressure, density_hot, density_cold, velocityx_hot, velocityx_cold, scalar_hot, scalar_cold,v_x, v_y, v_z; // global variables for the boundary function
 Real trml_slab_frac = 0.1;
 
 void constant_bcs(Mesh *pm); // forward declaration
