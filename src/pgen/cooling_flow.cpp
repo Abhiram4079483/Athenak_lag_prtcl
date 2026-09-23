@@ -43,7 +43,7 @@
 //! \fn
 //  \brief Problem Generator for KHI with radiative cooling
 
-Real pressure, density_hot, density_cold, velocityx_hot, velocityx_cold, scalar_hot, scalar_cold,v_x, v_y, v_z; // global variables for the boundary function
+Real pressure, density_hot, density_cold, velocityx_hot, velocityx_cold, scalar_hot, scalar_cold,vx, vy, vz; // global variables for the boundary function
 Real trml_slab_frac = 0.1;
 
 void constant_bcs(Mesh *pm); // forward declaration
@@ -158,9 +158,9 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     if (iprob == 1) {
         pres = p_in;
         dens = rho_hot;
-        v_x = 0.0;
-        v_y = 0.0;
-        v_z = 0.0;
+        vx = 0.0;
+        vy = 0.0;
+        vz = 0.0;
         //dens = rho0 - rho1*tanh((x2v - y_cold)/a_char);
         //vx = vshear_half + vshear_delta*tanh((x2v - y_cold)/a_char);            // this makes relative shear velocity = vx_hot - vx_cold.
         // Adding perturbations to vy. The perturbation is a sum of sine functions with different wavelengths.
