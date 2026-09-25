@@ -8,9 +8,11 @@
 //! \file particles.hpp
 //  \brief definitions for Particles class
 
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "athena.hpp"
 #include "parameter_input.hpp"
@@ -41,6 +43,7 @@ struct ParticlesTaskIDs {
   TaskID csend;
   TaskID crecv;
   TaskID mradj;
+  TaskID track;   // [TRACK] per-timestep history of selected tracers
 };
 
 namespace particles {
@@ -76,6 +79,28 @@ class Particles {
   // container to hold names of TaskIDs
   ParticlesTaskIDs id;
 
+  // [TRACK] per-timestep temperature history of a few selected tracers
+  bool track_on;                 // write the history file?
+  int  track_n;                  // number of tracers requested
+  int  track_dcycle;             // write every track_dcycle cycles (1 = every step)
+  Real track_y0;                 // interface position used to pick tracers
+  Real track_dist;               // pick tracers within track_dist cells of track_y0
+  Real track_temp_unit;          // converts code P/rho to Kelvin
+  bool track_selected = false;   // tracers chosen yet?
+  int  track_nsel = 0;           // number of tracers actually chosen
+  std::vector<int>  track_tags_host;  // their tags (host copy, for writing)
+  DvceArray1D<int>  track_tags;       // their tags (device copy, for lookup)
+  DvceArray2D<Real> track_rec;        // one step of data for each tracer
+  std::FILE *track_fp = nullptr;      // history file (rank 0 only)
+
+  // [TRACK] band entry/exit log for ALL tracers (entry time kept in prtcl_rdata(IPTIN))
+  bool track_events;             // write the entry/exit log?
+  Real track_tlo, track_thi;     // band limits [K]
+  bool track_events_init = false;     // IPTIN initialised yet?
+  DvceArray2D<Real> track_evbuf;      // exits found this step: (tag, t_in, t_out, side)
+  Kokkos::View<int, DevMemSpace> track_evcount;  // number of exits this step
+  std::FILE *track_evfp = nullptr;    // event file (one per rank)
+
   // functions...
   void ReallocateParticles(int new_nprtcl_thispack);
   void CreateParticleTags(ParameterInput *pin);
@@ -89,6 +114,10 @@ class Particles {
   TaskStatus ClearSend(Driver *pdriver, int stage);
   TaskStatus ClearRecv(Driver *pdriver, int stage);
   TaskStatus AdjustMeshRefinement(Driver *pdriver, int stage);
+  TaskStatus RecordTrack(Driver *pdriver, int stage);   // [TRACK]
+  void SelectTrackedParticles();                        // [TRACK]
+  void RecordTrackedHistory();                          // [TRACK]
+  void RecordBandEvents();                              // [TRACK]
 
   // ... for particle pushers
   void PushDrift();

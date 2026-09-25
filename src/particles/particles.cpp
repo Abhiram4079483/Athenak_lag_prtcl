@@ -18,6 +18,7 @@
 #include "hydro/hydro.hpp"
 #include "mhd/mhd.hpp"
 #include "bvals/bvals.hpp"
+#include "units/units.hpp"   // [TRACK] temperature unit for the history file
 #include "particles.hpp"
 
 namespace particles {
@@ -114,6 +115,59 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     }
   }
 
+  // [TRACK] per-timestep history of a few tracers near the interface (off by default)
+  track_on     = pin->GetOrAddBoolean("particles","track_on",false);
+  track_n      = pin->GetOrAddInteger("particles","track_n",5);
+  track_dcycle = pin->GetOrAddInteger("particles","track_dcycle",1);
+  track_y0     = pin->GetOrAddReal("particles","track_y0",0.0);
+  track_dist   = pin->GetOrAddReal("particles","track_dist",1.0);
+  track_events = pin->GetOrAddBoolean("particles","track_events",false);
+  track_tlo    = pin->GetOrAddReal("particles","track_tlo",1.0e6);
+  track_thi    = pin->GetOrAddReal("particles","track_thi",8.0e6);
+  track_temp_unit = 1.0;
+  if (track_on || track_events) {
+    if (particle_type != ParticleType::lagrangian_tracer || track_n < 1 ||
+        track_dcycle < 1 || track_tlo >= track_thi) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "track_on/track_events need lagrangian tracers, "
+                << "track_n >= 1, track_dcycle >= 1 and track_tlo < track_thi"
+                << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    // same conversion the ISM cooling uses: T = temperature_cgs * P/rho
+    units::Units track_units(pin);
+    track_temp_unit = track_units.temperature_cgs();
+  }
+  if (track_events) {
+    // one file per rank, so no communication is needed each step
+    char rnum[16];
+    std::snprintf(rnum, sizeof(rnum), "%05d", global_variable::my_rank);
+    std::string fname = pin->GetString("job","basename") + ".events." + rnum + ".txt";
+    track_evfp = std::fopen(fname.c_str(),"w");
+    if (track_evfp == nullptr) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "Could not open " << fname << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    std::fprintf(track_evfp, "# band %g <= T < %g K\n",
+                 static_cast<double>(track_tlo), static_cast<double>(track_thi));
+    std::fprintf(track_evfp, "# columns: tag t_in t_out exit_side\n");
+    std::fprintf(track_evfp, "# t_in = end of first step in band, t_out = end of first "
+                 "step out of band; exit_side +1 = hot, -1 = cold\n");
+    track_evcount = Kokkos::View<int, DevMemSpace>("track_evcount");
+  }
+  if (track_on) {
+    if (global_variable::my_rank == 0) {
+      std::string fname = pin->GetString("job","basename") + ".track.txt";
+      track_fp = std::fopen(fname.c_str(),"w");
+      if (track_fp == nullptr) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "Could not open " << fname << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+    }
+  }
+
   // set dimensions of particle arrays. Note particles only work in 2D/3D
   if (pmy_pack->pmesh->one_d) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
@@ -133,6 +187,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
       {
         //nrdata = 3;
         nrdata = 7; // incresed to 7 to store particle mass/weight for lagrangian_mc and ito_2
+        if (track_events) {nrdata = 8;}  // [TRACK] slot IPTIN = band entry time
         nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)
         // gid, ptag, lastmove, lastlevel
         // lastmove:
@@ -159,6 +214,8 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
 // destructor
 
 Particles::~Particles() {
+  if (track_fp != nullptr) {std::fclose(track_fp);}   // [TRACK]
+  if (track_evfp != nullptr) {std::fclose(track_evfp);}   // [TRACK]
 }
 
 //----------------------------------------------------------------------------------------
