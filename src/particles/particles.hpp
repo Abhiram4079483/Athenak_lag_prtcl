@@ -86,6 +86,7 @@ class Particles {
   Real track_y0;                 // interface position used to pick tracers
   Real track_dist;               // pick tracers within track_dist cells of track_y0
   Real track_temp_unit;          // converts code P/rho to Kelvin
+  Real track_sel_tmin;           // if > 0: pick only tracers with T >= this [K]
   bool track_selected = false;   // tracers chosen yet?
   int  track_nsel = 0;           // number of tracers actually chosen
   std::vector<int>  track_tags_host;  // their tags (host copy, for writing)
@@ -97,9 +98,19 @@ class Particles {
   bool track_events;             // write the entry/exit log?
   Real track_tlo, track_thi;     // band limits [K]
   bool track_events_init = false;     // IPTIN initialised yet?
+  bool track_events_raw;              // also write every visit (large files!)
   DvceArray2D<Real> track_evbuf;      // exits found this step: (tag, t_in, t_out, side)
   Kokkos::View<int, DevMemSpace> track_evcount;  // number of exits this step
-  std::FILE *track_evfp = nullptr;    // event file (one per rank)
+  std::FILE *track_evfp = nullptr;    // raw event file (one per rank)
+
+  // [TRACK] running histogram of residence times, split into 4 classes by entry and
+  // exit side (0 = hot->hot, 1 = hot->cold, 2 = cold->hot, 3 = cold->cold)
+  int  track_hist_nbins;              // number of log-spaced bins
+  Real track_hist_rmin, track_hist_rmax;  // bin range in code time
+  Real track_hist_dt;                 // write (and reset) the histogram this often
+  Real track_hist_next = -1.0;        // time of the next write
+  DvceArray2D<Real> track_hist;       // (8, nbins): rows 0-3 counts, rows 4-7 mass
+  std::FILE *track_histfp = nullptr;  // histogram file (rank 0 only)
 
   // functions...
   void ReallocateParticles(int new_nprtcl_thispack);
@@ -118,6 +129,7 @@ class Particles {
   void SelectTrackedParticles();                        // [TRACK]
   void RecordTrackedHistory();                          // [TRACK]
   void RecordBandEvents();                              // [TRACK]
+  void WriteResidenceHistogram(Real t_end);             // [TRACK]
 
   // ... for particle pushers
   void PushDrift();

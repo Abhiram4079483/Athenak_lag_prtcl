@@ -6,6 +6,7 @@
 //! \file particles.cpp
 //! \brief implementation of Particles class constructor and assorted other functions
 
+#include <cmath>
 #include <iostream>
 #include <string>
 #include <algorithm>
@@ -124,21 +125,30 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   track_events = pin->GetOrAddBoolean("particles","track_events",false);
   track_tlo    = pin->GetOrAddReal("particles","track_tlo",1.0e6);
   track_thi    = pin->GetOrAddReal("particles","track_thi",8.0e6);
+  track_sel_tmin   = pin->GetOrAddReal("particles","track_sel_tmin",0.0);
+  track_events_raw = pin->GetOrAddBoolean("particles","track_events_raw",false);
+  track_hist_nbins = pin->GetOrAddInteger("particles","track_hist_nbins",60);
+  track_hist_rmin  = pin->GetOrAddReal("particles","track_hist_rmin",1.0e-5);
+  track_hist_rmax  = pin->GetOrAddReal("particles","track_hist_rmax",10.0);
+  track_hist_dt    = pin->GetOrAddReal("particles","track_hist_dt",0.05);
   track_temp_unit = 1.0;
   if (track_on || track_events) {
     if (particle_type != ParticleType::lagrangian_tracer || track_n < 1 ||
-        track_dcycle < 1 || track_tlo >= track_thi) {
+        track_dcycle < 1 || track_tlo >= track_thi || track_hist_nbins < 1 ||
+        track_hist_rmin <= 0.0 || track_hist_rmin >= track_hist_rmax ||
+        track_hist_dt <= 0.0) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                 << std::endl << "track_on/track_events need lagrangian tracers, "
-                << "track_n >= 1, track_dcycle >= 1 and track_tlo < track_thi"
-                << std::endl;
+                << "track_n >= 1, track_dcycle >= 1, track_tlo < track_thi, "
+                << "track_hist_nbins >= 1, 0 < track_hist_rmin < track_hist_rmax "
+                << "and track_hist_dt > 0" << std::endl;
       std::exit(EXIT_FAILURE);
     }
     // same conversion the ISM cooling uses: T = temperature_cgs * P/rho
     units::Units track_units(pin);
     track_temp_unit = track_units.temperature_cgs();
   }
-  if (track_events) {
+  if (track_events && track_events_raw) {
     // one file per rank, so no communication is needed each step
     char rnum[16];
     std::snprintf(rnum, sizeof(rnum), "%05d", global_variable::my_rank);
@@ -154,7 +164,37 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     std::fprintf(track_evfp, "# columns: tag t_in t_out exit_side\n");
     std::fprintf(track_evfp, "# t_in = end of first step in band, t_out = end of first "
                  "step out of band; exit_side +1 = hot, -1 = cold\n");
+  }
+  if (track_events) {
     track_evcount = Kokkos::View<int, DevMemSpace>("track_evcount");
+    track_hist = DvceArray2D<Real>("track_hist", 8, track_hist_nbins);
+    if (global_variable::my_rank == 0) {
+      std::string fname = pin->GetString("job","basename") + ".reshist.txt";
+      track_histfp = std::fopen(fname.c_str(),"w");
+      if (track_histfp == nullptr) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "Could not open " << fname << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      std::fprintf(track_histfp, "# running histogram of residence times in the band "
+                   "%g <= T < %g K\n", static_cast<double>(track_tlo),
+                   static_cast<double>(track_thi));
+      std::fprintf(track_histfp, "# nbins %d  log10 edges (code time):",
+                   track_hist_nbins);
+      Real l0 = std::log10(track_hist_rmin);
+      Real l1 = std::log10(track_hist_rmax);
+      for (int b=0; b<=track_hist_nbins; ++b) {
+        std::fprintf(track_histfp, " %.4f",
+                     static_cast<double>(l0 + (l1 - l0)*b/track_hist_nbins));
+      }
+      std::fprintf(track_histfp, "\n# classes: 0 hot->hot, 1 hot->cold, "
+                   "2 cold->hot, 3 cold->cold (entry side -> exit side)\n");
+      std::fprintf(track_histfp, "# columns: time interval m_band n_band, then "
+                   "counts[class][bin] (4*nbins), then mass[class][bin] (4*nbins)\n");
+      std::fprintf(track_histfp, "# counts/mass are for visits that ENDED in this "
+                   "interval; m_band, n_band = tracer mass/number in band at time\n");
+      std::fflush(track_histfp);
+    }
   }
   if (track_on) {
     if (global_variable::my_rank == 0) {
@@ -189,6 +229,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
         nrdata = 7; // incresed to 7 to store particle mass/weight for lagrangian_mc and ito_2
         if (track_events) {nrdata = 8;}  // [TRACK] slot IPTIN = band entry time
         nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)
+        if (track_events) {nidata = 5;}  // [TRACK] slot PSIDE = last side outside band
         // gid, ptag, lastmove, lastlevel
         // lastmove:
         //  if >= 0 => save parity of current zone stored as (i_isodd,j_isodd,k_isodd) * 8
@@ -216,6 +257,7 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
 Particles::~Particles() {
   if (track_fp != nullptr) {std::fclose(track_fp);}   // [TRACK]
   if (track_evfp != nullptr) {std::fclose(track_evfp);}   // [TRACK]
+  if (track_histfp != nullptr) {std::fclose(track_histfp);}   // [TRACK]
 }
 
 //----------------------------------------------------------------------------------------
