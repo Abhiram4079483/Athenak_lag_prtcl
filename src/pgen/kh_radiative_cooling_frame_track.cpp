@@ -27,6 +27,7 @@
 #include "srcterms/ismcooling.hpp" // Included ISM cooling function
 #include "units/units.hpp"
 #include "marching_cubes_area.hpp" 
+#include "xray_age.hpp"             // [XAGE] Eulerian X-ray age scalar
 #include "utils/random.hpp"
 
 // [PARTICLES] headers for Lagrangian tracer particles + per-cell RNG
@@ -49,8 +50,14 @@ Real trml_slab_frac = 0.1;
 void constant_bcs(Mesh *pm); // forward declaration
 void TRMLSrcTerms(Mesh *pm, const Real bdt); // forward declaration of source term function
 
+// [XAGE] user source = frame boost (unchanged) + X-ray age update; final = flush histogram
+bool trml_boost = true;                        // <problem>/trml_boost
+void TRMLAllSrcTerms(Mesh *pm, const Real bdt);
+void XageFinal(ParameterInput *pin, Mesh *pm);
+
 void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
-  if (restart) return;
+  // [XAGE] "if (restart) return;" moved further down: on a restart the globals used by
+  // constant_bcs and all enrolled functions must still be set up.
   // read problem parameters from input file
   int iprob  = pin->GetReal("problem","iprob");
   Real amp   = pin->GetOrAddReal("problem","amp",0.01);                   // amplitude of perturbation  
@@ -80,7 +87,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
   //user_hist_func = KHHistory;
   user_bcs_func = constant_bcs;
 
-  user_srcs_func = TRMLSrcTerms;   // enrol the frame-correction
+  // [XAGE] enrol a wrapper that calls TRMLSrcTerms (frame correction) and then the
+  // X-ray age update; trml_boost=false keeps the boost off if user_srcs was off before.
+  trml_boost = pin->GetOrAddBoolean("problem","trml_boost",true);
+  user_srcs_func = TRMLAllSrcTerms;
+  pgen_final_func = XageFinal;           // [XAGE] write last histogram record
 
   mc::InitTables(pin);                   // builds device tables once, reads the input params
   user_hist_func = MarchingCubesArea;    // fires every dt_hst
@@ -115,6 +126,10 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
               << "This simulation requires nscalars != 0" << std::endl;
     exit(EXIT_FAILURE);
   }
+
+  xage::Init(pin, pmbp);                 // [XAGE] read <problem>/xage* parameters
+  if (restart) return;                   // [XAGE] moved here from the top
+  const int ix_age = xage::P.on ? xage::P.ix : -1;   // [XAGE] index of age, -1 if off
 
   // Coordinates of mesh extremes
   Real x1min_mesh = pmy_mesh_->mesh_size.x1min;         
@@ -193,7 +208,7 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart) {
     w0_(m,IVZ,k,j,i) = vz;
     // adding passive scalars
     for (int n=nfluid; n<(nfluid+nscalars); ++n) {
-      w0_(m,n,k,j,i) = scal;
+      w0_(m,n,k,j,i) = (n == ix_age) ? 0.0 : scal;   // [XAGE] age starts at 0
     } 
   });
 
@@ -453,6 +468,7 @@ void constant_bcs (Mesh *pm) {
     int je_loc     = je;
     int nfluid_loc = nfluid;
     int nscalars_loc = nscalars;
+    const int ix_age = xage::P.on ? xage::P.ix : -1;  // [XAGE] inflowing gas has age 0
 
     par_for("kh_bcs", DevExeSpace(),0,(nmb-1),0,(n3-1),0,(n1-1),
       KOKKOS_LAMBDA(int m, int k, int i) {
@@ -464,7 +480,7 @@ void constant_bcs (Mesh *pm) {
             w0_(m,IVY,k,js_loc-j-1,i) = w0_(m,IVY,k,js_loc,i);
             w0_(m,IVZ,k,js_loc-j-1,i) = w0_(m,IVZ,k,js_loc,i);
             for (int n=nfluid_loc; n<(nfluid_loc+nscalars_loc); ++n) {
-              w0_(m,n,k,js_loc-j-1,i) = scal_cold;
+              w0_(m,n,k,js_loc-j-1,i) = (n == ix_age) ? 0.0 : scal_cold;  // [XAGE]
             }
           }
         }
@@ -476,7 +492,7 @@ void constant_bcs (Mesh *pm) {
             w0_(m,IVY,k,je_loc+j+1,i) = w0_(m,IVY,k,je_loc,i);
             w0_(m,IVZ,k,je_loc+j+1,i) = w0_(m,IVZ,k,je_loc,i);
             for (int n=nfluid_loc; n<(nfluid_loc+nscalars_loc); ++n) {
-              w0_(m,n,k,je_loc+j+1,i) = scal_hot;
+              w0_(m,n,k,je_loc+j+1,i) = (n == ix_age) ? 0.0 : scal_hot;   // [XAGE]
             }
           }
         }
@@ -674,4 +690,20 @@ void TRMLSrcTerms(Mesh *pm, const Real bdt) {
     ++call_count;
 
   }
+}
+
+// [XAGE] ================================================================================
+//! \fn void TRMLAllSrcTerms
+//! \brief Enrolled user source: frame correction (unchanged, optional), then the Eulerian
+//!        X-ray age update. Calling xage::Source here (not inside TRMLSrcTerms) means the
+//!        early "return"s in TRMLSrcTerms can never skip the age update.
+void TRMLAllSrcTerms(Mesh *pm, const Real bdt) {
+  if (trml_boost) TRMLSrcTerms(pm, bdt);
+  xage::Source(pm, bdt);
+}
+
+//! \fn void XageFinal
+//! \brief Called once at the end of the run: writes the last partial histogram record.
+void XageFinal(ParameterInput *pin, Mesh *pm) {
+  xage::Finalize(pm);
 }
