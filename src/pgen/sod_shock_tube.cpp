@@ -27,7 +27,7 @@
 //! - Shock normal is along x1 only (1D).
 //! - Reads left/right states from the input file under [problem].
 
-void ProblemGenerator::ShockTube(ParameterInput *pin, const bool restart){
+void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart){
     // Do nothing on restart: initial conditions already set.
     if (restart) return;
 
@@ -83,7 +83,6 @@ void ProblemGenerator::ShockTube(ParameterInput *pin, const bool restart){
     int &ke = indcs.ke;
 
     // Capture MeshBlockPack and related data.
-    MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
     auto &size = pmbp->pmb->mb_size;
 
     // Hydro data.
