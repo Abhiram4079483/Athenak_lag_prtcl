@@ -292,7 +292,7 @@ void Particles::SelectTrackedParticles() {
     std::fprintf(track_fp, ", T >= %g K, %d hot candidates in window",
                    static_cast<double>(tsel), nall_search);
     }
-    }
+    
     std::fprintf(track_fp, "\n# tags:");
     for (int s=0; s<track_nsel; ++s) {std::fprintf(track_fp, " %d", track_tags_host[s]);}
     std::fprintf(track_fp, "\n# columns: time dt cycle tag x y z rho press T_K hop\n");
