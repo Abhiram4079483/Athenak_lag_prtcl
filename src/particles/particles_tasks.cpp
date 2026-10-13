@@ -252,13 +252,15 @@ void Particles::SelectTrackedParticles() {
                  displs.data(), MPI_ATHENA_REAL, MPI_COMM_WORLD);
 #endif
 
-  // 3. with a temperature cut, keep only the row of cells nearest the interface
+  
+  // 3. with a temperature cut, keep hot candidates within dist cells of the nearest one
   int nall = static_cast<int>(all.size());
+  int nall_search = nall;     // number of hot candidates found by the search
   if (tsel > 0.0 && nall > 0) {
     Real dmin = *std::min_element(all_d.begin(), all_d.end());
     std::vector<int> kept;
     for (int n=0; n<nall; ++n) {
-      if (all_d[n] < dmin + 1.0) {kept.push_back(all[n]);}
+      if (all_d[n] < dmin + dist) {kept.push_back(all[n]);}
     }
     all.swap(kept);
   }
@@ -287,8 +289,9 @@ void Particles::SelectTrackedParticles() {
     std::fprintf(track_fp, "# %d of %d tracers within %g cells of y = %g",
                  track_nsel, ncand, static_cast<double>(dist), static_cast<double>(y0));
     if (tsel > 0.0) {
-      std::fprintf(track_fp, ", T >= %g K, nearest row to the interface",
-                   static_cast<double>(tsel));
+    std::fprintf(track_fp, ", T >= %g K, %d hot candidates in window",
+                   static_cast<double>(tsel), nall_search);
+    }
     }
     std::fprintf(track_fp, "\n# tags:");
     for (int s=0; s<track_nsel; ++s) {std::fprintf(track_fp, " %d", track_tags_host[s]);}
