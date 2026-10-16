@@ -27,6 +27,7 @@
 #include "utils/random.hpp"
 #include "globals.hpp"
 #include "outputs/outputs.hpp" 
+#include "xray_age.hpp" 
 
 #if MPI_PARALLEL_ENABLED
 #include <mpi.h>             // for MPI_Allreduce
@@ -61,6 +62,8 @@ ParameterInput *ppin_g = nullptr;           // lets CloudFrameBoost store vframe
 void CloudFrameBoost(Mesh *pm, const Real bdt); // forward declaration of source term function
 void WindInflowBC(Mesh *pm);
 void ClumpsHistory(HistoryData *pdata, Mesh *pm);
+void ClumpsAllSrcTerms(Mesh *pm, const Real bdt);  // wrapper = frame boost + X-ray age
+void XageFinal(ParameterInput *pin, Mesh *pm);     // flush last histogram record
 
 void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart){
 
@@ -86,9 +89,11 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart){
         exit(EXIT_FAILURE);
     }
 
-    user_srcs_func = CloudFrameBoost; // Add source term to boost the frame to the cloud frame (only called if <problem> user_srcs = true in the input file)
+    // user_srcs_func = CloudFrameBoost; // Add source term to boost the frame to the cloud frame (only called if <problem> user_srcs = true in the input file)
+    user_srcs_func  = ClumpsAllSrcTerms; // enrol a wrapper instead of CloudFrameBoost directly as earlier, see the above comment.(only called if <problem> user_srcs = true) 
     user_bcs_func = WindInflowBC;
     user_hist_func = ClumpsHistory;   // needs <problem> user_hist = true
+    pgen_final_func = XageFinal; 
 
 
     // added: recover the accumulated frame velocity. On a fresh start this is 0; on restart it is read back from the parameter dump in the .rst header,
@@ -96,23 +101,34 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart){
     ppin_g   = pin;
     vframe_x = pin->GetOrAddReal("problem","vframe_x",0.0); 
 
-    // Do nothing else on restart: initial conditions already set.
-    if (restart) return;
-
-
     MeshBlockPack *pmbp = pmy_mesh_->pmb_pack;
     if (pmbp->phydro == nullptr) {
         std::cout << "FATAL ERROR: clumps requires a <hydro> block." << std::endl;
         exit(EXIT_FAILURE);
     }
+
+    xage::Init(pin, pmbp);
+
+    const int nscal_needed = xage::P.on ? 2 : 1;
+    if (pmbp->phydro->nscalars != nscal_needed) {
+        std::cout << "FATAL ERROR: clumps needs <hydro>/nscalars = " << nscal_needed
+                  << (xage::P.on ? " (cloud fraction C + X-ray age)" : " (cloud fraction C)")
+                  << ", got " << pmbp->phydro->nscalars << std::endl;
+        exit(EXIT_FAILURE);
+    }
+    if (xage::P.on && xage::P.n != 1) {
+        std::cout << "FATAL ERROR: set <problem>/xage_scalar = 1; scalar 0 is the cloud "
+                  << "fraction C used by CloudFrameBoost." << std::endl;
+        exit(EXIT_FAILURE);
+    }
+
+    // Do nothing else on restart: initial conditions already set.
+    if (restart) return;
+
     Real gm1     = (pmbp->phydro->peos->eos_data.gamma) - 1.0;
     int nfluid   = pmbp->phydro->nhydro;
     int nscalars = pmbp->phydro->nscalars;
-
-    if (nscalars != 1) {
-        std::cout << "FATAL ERROR: clumps requires exactly one passive scalar " << "(the cloud fraction C)." << std::endl;
-        exit(EXIT_FAILURE);
-    }
+    const int ix_age = xage::P.on ? xage::P.ix : -1;
 
     // Capture mesh indices.
     auto &indcs = pmy_mesh_->mb_indcs;
@@ -168,7 +184,8 @@ void ProblemGenerator::UserProblem(ParameterInput *pin, const bool restart){
 
         // setting scalars
         for (int n = nfluid; n < nfluid + nscalars; ++n) {
-            w0(m, n, k, j, i) = f_cl;
+            w0(m, n, k, j, i) = (n == ix_age) ? 0.0 : f_cl;   // [XAGE] age starts at 0
+            // was: w0(m, n, k, j, i) = f_cl;
         }
     
     });
@@ -313,6 +330,14 @@ void ClumpsHistory(HistoryData *pdata, Mesh *pm) {
     pdata->hdata[1] = root ? cl_mass_g : 0.0;
 }
 
+void ClumpsAllSrcTerms(Mesh *pm, const Real bdt) {
+    CloudFrameBoost(pm, bdt);
+    xage::Source(pm, bdt);     // returns immediately if <problem>/xage = false
+}
+
+void XageFinal(ParameterInput *pin, Mesh *pm) {
+    xage::Finalize(pm);
+}
 
 
 
