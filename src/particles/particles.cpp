@@ -116,6 +116,39 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     }
   }
 
+  // [INJECT] equal-mass tracer injection at inflow boundary faces (off by default)
+  inject_on          = pin->GetOrAddBoolean("particles","inject",false);
+  inject_mass        = pin->GetOrAddReal("particles","inject_mass",0.0);
+  inject_grow        = pin->GetOrAddReal("particles","inject_grow",0.1);
+  inject_diag_dcycle = pin->GetOrAddInteger("particles","inject_diag_dcycle",1000);
+  if (inject_on) {
+    // injection uses the saved face mass fluxes, which only the MC/Ito pushers request
+    if (pusher != ParticlesPusher::lagrangian_mc && pusher != ParticlesPusher::ito_2) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "<particles>/inject = true needs pusher = lagrangian_mc "
+                << "or ito_2 (it uses the saved face mass fluxes)" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    if (inject_grow < 0.0 || inject_diag_dcycle < 1) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "need inject_grow >= 0 and inject_diag_dcycle >= 1"
+                << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    // one fractional "carry" per boundary face cell and side (inner = 0, outer = 1)
+    auto &idc = pmy_pack->pmesh->mb_indcs;
+    int nmbi = pmy_pack->nmb_thispack;
+    bool md = pmy_pack->pmesh->multi_d, td = pmy_pack->pmesh->three_d;
+    inject_res1 = DvceArray4D<Real>("inject_res1", 2, nmbi, idc.nx3, idc.nx2);
+    inject_res2 = md ? DvceArray4D<Real>("inject_res2", 2, nmbi, idc.nx3, idc.nx1)
+                     : DvceArray4D<Real>("inject_res2", 1, 1, 1, 1);
+    inject_res3 = td ? DvceArray4D<Real>("inject_res3", 2, nmbi, idc.nx2, idc.nx1)
+                     : DvceArray4D<Real>("inject_res3", 1, 1, 1, 1);
+    Kokkos::deep_copy(inject_res1, 0.0);
+    Kokkos::deep_copy(inject_res2, 0.0);
+    Kokkos::deep_copy(inject_res3, 0.0);
+  }
+
   // [TRACK] per-timestep history of a few tracers near the interface (off by default)
   track_on     = pin->GetOrAddBoolean("particles","track_on",false);
   track_n      = pin->GetOrAddInteger("particles","track_n",5);

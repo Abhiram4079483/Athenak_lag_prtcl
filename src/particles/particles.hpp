@@ -44,6 +44,7 @@ struct ParticlesTaskIDs {
   TaskID crecv;
   TaskID mradj;
   TaskID track;   // [TRACK] per-timestep history of selected tracers
+  TaskID inject;  // [INJECT] add equal-mass tracers where mass flows in through a boundary
 };
 
 namespace particles {
@@ -112,6 +113,25 @@ class Particles {
   DvceArray2D<Real> track_hist;       // (8, nbins): rows 0-3 counts, rows 4-7 mass
   std::FILE *track_histfp = nullptr;  // histogram file (rank 0 only)
 
+  // [INJECT] equal-mass tracers injected wherever gas flows IN through a physical
+  // (non-periodic) domain boundary, so the tracer field keeps following the gas mass.
+  // Uses the same time-integrated face mass flux (uflxidnsaved) as the MC pusher.
+  bool inject_on = false;             // <particles>/inject
+  Real inject_mass = 0.0;             // mass per tracer [code units]; set by the pgen,
+                                      // read back from <particles>/inject_mass on restart
+  Real inject_grow = 0.1;             // grow arrays by this fraction when out of free slots
+  int  inject_diag_dcycle = 1000;     // print injection rates every this many cycles
+  bool inject_init = false;           // tag base computed yet?
+  bool inject_warned = false;         // warned about inject_mass = 0?
+  int  inject_tag_base = 0;           // first tag free for injected tracers (all ranks)
+  int  inject_tag_count = 0;          // tracers injected so far on this rank
+  DvceArray4D<Real> inject_res1;      // fractional tracer carry on x1 faces (side,m,k,j)
+  DvceArray4D<Real> inject_res2;      // ... on x2 faces (side,m,k,i)
+  DvceArray4D<Real> inject_res3;      // ... on x3 faces (side,m,j,i)
+  Real inject_mface[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};  // mass injected per face
+  Real inject_ntot = 0.0;             // tracers injected since the last diagnostic line
+  Real inject_tlast = -1.0;           // time of the last diagnostic line
+
   // functions...
   void ReallocateParticles(int new_nprtcl_thispack);
   void CreateParticleTags(ParameterInput *pin);
@@ -130,6 +150,7 @@ class Particles {
   void RecordTrackedHistory();                          // [TRACK]
   void RecordBandEvents();                              // [TRACK]
   void WriteResidenceHistogram(Real t_end);             // [TRACK]
+  TaskStatus InjectAtBoundaries(Driver *pdriver, int stage);   // [INJECT]
 
   // ... for particle pushers
   void PushDrift();

@@ -62,6 +62,18 @@ void MarkForDestruction(int *pcounter, DualArray1D<ParticleLocationData> dlist, 
 }
 
 //----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
+//! \fn bool PartOpenFace()
+//! \brief [INJECT] added: true for a MeshBlock face on the edge of the domain that
+//! particles can leave through, i.e. anything except an internal face (block) or a
+//! periodic edge (where the particle must wrap around instead).
+
+KOKKOS_INLINE_FUNCTION
+bool PartOpenFace(const BoundaryFlag f) {
+  return (f != BoundaryFlag::block && f != BoundaryFlag::periodic &&
+          f != BoundaryFlag::shear_periodic);
+}
+
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
 //! \fn void ParticlesBoundaryValues::SetNewGID()
 //! \brief
 
@@ -126,15 +138,24 @@ TaskStatus ParticlesBoundaryValues::SetNewPrtclGID() {
       fy = multi_d ? fy : 0;
       fz = three_d ? fz : 0;
 
-      // if the particle is outside of the "user-defined" boundaries,
-      // mark it for no more updates
+      // if the particle leaves the DOMAIN, mark it for no more updates
+      // [INJECT] changed: freeze at ANY domain face that is not an internal MeshBlock
+      // face and not periodic. Was: only BoundaryFlag::user faces, so a particle leaving
+      // through an outflow face fell through to the neighbour search below, where
+      // "while (gid < 0) indx++" walked on to some other neighbour and the particle was
+      // moved to a wrong MeshBlock.
+      // was:
+      //  bool check_boundary = (
+      //      mb_bcs.d_view(m, BoundaryFace::inner_x3) == BoundaryFlag::user && iz < 0)
+      //  || ( mb_bcs.d_view(m, BoundaryFace::outer_x3) == BoundaryFlag::user && iz > 0)
+      //  ... (same for inner/outer x2 and x1)
       bool check_boundary = (
-          mb_bcs.d_view(m, BoundaryFace::inner_x3) == BoundaryFlag::user && iz < 0)
-      || ( mb_bcs.d_view(m, BoundaryFace::outer_x3) == BoundaryFlag::user && iz > 0)
-      || ( mb_bcs.d_view(m, BoundaryFace::inner_x2) == BoundaryFlag::user && iy < 0)
-      || ( mb_bcs.d_view(m, BoundaryFace::outer_x2) == BoundaryFlag::user && iy > 0)
-      || ( mb_bcs.d_view(m, BoundaryFace::inner_x1) == BoundaryFlag::user && ix < 0)
-      || ( mb_bcs.d_view(m, BoundaryFace::outer_x1) == BoundaryFlag::user && ix > 0)
+          PartOpenFace(mb_bcs.d_view(m, BoundaryFace::inner_x3)) && iz < 0)
+      || ( PartOpenFace(mb_bcs.d_view(m, BoundaryFace::outer_x3)) && iz > 0)
+      || ( PartOpenFace(mb_bcs.d_view(m, BoundaryFace::inner_x2)) && iy < 0)
+      || ( PartOpenFace(mb_bcs.d_view(m, BoundaryFace::outer_x2)) && iy > 0)
+      || ( PartOpenFace(mb_bcs.d_view(m, BoundaryFace::inner_x1)) && ix < 0)
+      || ( PartOpenFace(mb_bcs.d_view(m, BoundaryFace::outer_x1)) && ix > 0)
       || ( sqrt(SQR(x1) + SQR(x2) + SQR(x3)) < min_rad ); // check min radius, set to -1 by default  // NOLINT(whitespace/line_length)
 
       if (check_boundary) {

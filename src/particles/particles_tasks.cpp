@@ -25,6 +25,7 @@
 #include "hydro/hydro.hpp"   // [TRACK] w0 and gamma for the history file
 #include "mhd/mhd.hpp"
 #include "eos/eos.hpp"
+#include "coordinates/cell_locations.hpp"   // [INJECT] CellCenterX
 #include "particles.hpp"
 #if MPI_PARALLEL_ENABLED
 #include <mpi.h>             // [TRACK] MPI_Allgather(v), MPI_Reduce
@@ -85,10 +86,17 @@ void Particles::AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> t
           id.mradj = tl["after_timeintegrator"]->AddTask(&Particles::AdjustMeshRefinement,
                                                          this, id.csend);
         }
+        TaskID last = (pusher == ParticlesPusher::lagrangian_mc) ? id.mradj : id.csend;
+        // [INJECT] after the push and the exchange (so frozen slots are final and can be
+        // reused) and BEFORE RecordTrack (so new tracers get their band state this step)
+        if (inject_on) {
+          id.inject = tl["after_timeintegrator"]->AddTask(&Particles::InjectAtBoundaries,
+                                                          this, last);
+          last = id.inject;
+        }
         // [TRACK] runs last: after the push, the MPI exchange and the AMR shift, so
         // every tracer is in its final cell on its final rank for this step
         if (track_on || track_events) {
-          TaskID last = (pusher == ParticlesPusher::lagrangian_mc) ? id.mradj : id.csend;
           id.track = tl["after_timeintegrator"]->AddTask(&Particles::RecordTrack,
                                                          this, last);
         }
@@ -594,6 +602,282 @@ void Particles::WriteResidenceHistogram(Real t_end) {
 
   Kokkos::deep_copy(track_hist, 0.0);
   while (track_hist_next <= t_end) {track_hist_next += track_hist_dt;}
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn TaskStatus Particles::InjectAtBoundaries
+//! \brief [INJECT] Once per step (after the push and exchange, before RecordTrack): for
+//! every active cell next to a physical (non-periodic) domain face, take the mass that
+//! flowed INTO the domain through that face during the step,
+//!     dM = uflxidnsaved * dV          (uflxidnsaved = int F dt / dx, density units;
+//!                                      this is the same quantity the MC pusher uses)
+//! add dM/inject_mass to a per-face-cell carry, and create floor(carry) new tracers of
+//! mass inject_mass at the centre of that cell (keeping the remainder for later steps).
+//! Equal-mass tracers + this injection keep the tracer density proportional to the gas
+//! density for all time, including gas that enters through the inlet or the sides.
+//! New tracers reuse frozen slots (PLASTMOVE < 0, i.e. tracers that left the domain);
+//! if there are not enough, the arrays grow (data preserved) by inject_grow*N + need.
+
+TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
+  if (!inject_on) {return TaskStatus::complete;}
+  if (inject_mass <= 0.0) {
+    if (!inject_warned && global_variable::my_rank == 0) {
+      std::cout << "[INJECT] WARNING: inject_mass <= 0 (the pgen must set it), "
+                << "no tracers are injected" << std::endl;
+    }
+    inject_warned = true;
+    return TaskStatus::complete;
+  }
+
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  const int is = indcs.is, ie = indcs.ie, js = indcs.js, je = indcs.je;
+  const int ks = indcs.ks, ke = indcs.ke;
+  const int nx1 = indcs.nx1, nx2 = indcs.nx2, nx3 = indcs.nx3;
+  const bool multi_d = pmy_pack->pmesh->multi_d;
+  const bool three_d = pmy_pack->pmesh->three_d;
+  const int nmb = pmy_pack->nmb_thispack;
+  const int gids = pmy_pack->gids;
+  auto &mbsize = pmy_pack->pmb->mb_size;
+  auto &mblev = pmy_pack->pmb->mb_lev;
+  auto &mbbcs = pmy_pack->pmb->mb_bcs;
+  auto &uflx = (pmy_pack->phydro != nullptr) ? pmy_pack->phydro->uflxidnsaved
+                                             : pmy_pack->pmhd->uflxidnsaved;
+  const Real mp = inject_mass;
+  const int myrank = global_variable::my_rank;
+  const int nranks = global_variable::nranks;
+  const Real t_end = pmy_pack->pmesh->time + pmy_pack->pmesh->dt;
+
+  // 0. first call: new tags start above every tag in use (computed on all ranks).
+  //    New tag = base + rank + nranks*(running count), so ranks never collide.
+  if (!inject_init) {
+    int maxtag = -1;
+    if (nprtcl_thispack > 0) {
+      auto pi0 = prtcl_idata;
+      Kokkos::parallel_reduce("inj_maxtag",
+        Kokkos::RangePolicy<>(DevExeSpace(), 0, nprtcl_thispack),
+        KOKKOS_LAMBDA(const int p, int &mx) {
+          if (pi0(PTAG,p) > mx) {mx = pi0(PTAG,p);}
+        }, Kokkos::Max<int>(maxtag));
+    }
+#if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &maxtag, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+#endif
+    inject_tag_base = maxtag + 1;
+    inject_tag_count = 0;
+    inject_tlast = pmy_pack->pmesh->time;
+    inject_init = true;
+  }
+
+  // 1. count new tracers on each face cell. Face (d, s): d = direction 1..3,
+  //    s = 0 inner / 1 outer. Face cell (a, b) = (k, j) for d=1, (k, i) for d=2,
+  //    (j, i) for d=3. One small count array per face; offsets by a host prefix sum.
+  struct FaceWork {
+    int d, s, na, nb, n0, nnew;
+    DvceArray1D<int> cnt, off;
+  };
+  std::vector<FaceWork> faces;
+  int nnew_tot = 0;
+  for (int d=1; d<=3; ++d) {
+    if (d == 2 && !multi_d) continue;
+    if (d == 3 && !three_d) continue;
+    for (int s=0; s<=1; ++s) {
+      FaceWork w;
+      w.d = d;  w.s = s;
+      w.na = (d == 3) ? nx2 : nx3;
+      w.nb = (d == 1) ? nx2 : nx1;
+      const int na = w.na, nb = w.nb;
+      const int nface = nmb*na*nb;
+      w.cnt = DvceArray1D<int>("inj_cnt", nface);
+      w.off = DvceArray1D<int>("inj_off", nface);
+      auto cnt = w.cnt;
+      auto res = (d == 1) ? inject_res1 : ((d == 2) ? inject_res2 : inject_res3);
+      auto flx = (d == 1) ? uflx.x1f : ((d == 2) ? uflx.x2f : uflx.x3f);
+      const int fidx = 2*(d - 1) + s;      // BoundaryFace: inner_x1=0, outer_x1=1, ...
+
+      par_for("inj_count", DevExeSpace(), 0, (nmb-1), 0, (na-1), 0, (nb-1),
+      KOKKOS_LAMBDA(const int m, const int a, const int b) {
+        const int idx = (m*na + a)*nb + b;
+        cnt(idx) = 0;
+        // internal MeshBlock faces and periodic edges: no mass enters the DOMAIN here
+        BoundaryFlag bf = mbbcs.d_view(m, fidx);
+        if (bf == BoundaryFlag::block || bf == BoundaryFlag::periodic ||
+            bf == BoundaryFlag::shear_periodic) return;
+        int fi, fj, fk;                    // index of the boundary face in the flux array
+        if (d == 1) {
+          fk = ks + a;  fj = js + b;  fi = (s == 0) ? is : ie + 1;
+        } else if (d == 2) {
+          fk = ks + a;  fi = is + b;  fj = (s == 0) ? js : je + 1;
+        } else {
+          fj = js + a;  fi = is + b;  fk = (s == 0) ? ks : ke + 1;
+        }
+        // flux is positive in the +x_d direction: inflow is +flux on the inner face,
+        // -flux on the outer face. Value is int F dt / dx_d, so dM = value * dV.
+        const Real f = flx(m, fk, fj, fi);
+        const Real inflow = (s == 0) ? f : -f;
+        if (inflow <= 0.0) return;
+        const Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+        const Real lam = res(s, m, a, b) + inflow*vol/mp;
+        const int n = static_cast<int>(lam);
+        res(s, m, a, b) = lam - static_cast<Real>(n);
+        cnt(idx) = n;
+      });
+
+      // exclusive prefix sum on the host (face arrays are small)
+      auto h_cnt = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), w.cnt);
+      auto h_off = Kokkos::create_mirror_view(w.off);
+      int run = 0;
+      for (int n=0; n<nface; ++n) {h_off(n) = run; run += h_cnt(n);}
+      Kokkos::deep_copy(w.off, h_off);
+      w.n0 = nnew_tot;
+      w.nnew = run;
+      nnew_tot += run;
+      inject_mface[fidx] += mp*static_cast<Real>(run);
+      faces.push_back(w);
+    }
+  }
+  inject_ntot += static_cast<Real>(nnew_tot);
+
+  if (nnew_tot > 0) {
+    // 2. free slots: tracers frozen after leaving the domain (PLASTMOVE < 0)
+    DvceArray1D<int> freelist("inj_free", nnew_tot);
+    Kokkos::View<int, DevMemSpace> nfound("inj_nfound");
+    Kokkos::deep_copy(nfound, 0);
+    {
+      auto pi = prtcl_idata;
+      const int np = nprtcl_thispack;
+      par_for("inj_free", DevExeSpace(), 0, (np-1),
+      KOKKOS_LAMBDA(const int p) {
+        if (pi(PLASTMOVE,p) < 0) {
+          int n = Kokkos::atomic_fetch_add(&nfound(), 1);
+          if (n < nnew_tot) {freelist(n) = p;}
+        }
+      });
+    }
+    int nfree = 0;
+    Kokkos::deep_copy(nfree, nfound);
+
+    // 3. not enough: grow the arrays (Kokkos::resize keeps the existing data). Spare
+    //    slots are frozen, owned by this rank's first MeshBlock (so they are never
+    //    sent anywhere), and are used by later steps.
+    if (nfree < nnew_tot) {
+      const int npold = nprtcl_thispack;
+      const int need = nnew_tot - nfree;
+      const int npnew = npold + need + static_cast<int>(inject_grow*npold) + 1024;
+      Kokkos::resize(prtcl_rdata, nrdata, npnew);
+      Kokkos::resize(prtcl_idata, nidata, npnew);
+      nprtcl_thispack = npnew;
+      auto pr = prtcl_rdata;
+      auto pi = prtcl_idata;
+      const int nr = nrdata, ni = nidata;
+      const int nf0 = nfree;
+      par_for("inj_grow", DevExeSpace(), npold, (npnew-1),
+      KOKKOS_LAMBDA(const int p) {
+        for (int r=0; r<nr; ++r) {pr(r,p) = 0.0;}
+        for (int r=0; r<ni; ++r) {pi(r,p) = 0;}
+        pr(IPX,p) = mbsize.d_view(0).x1min + 0.5*mbsize.d_view(0).dx1;
+        pr(IPY,p) = mbsize.d_view(0).x2min + 0.5*mbsize.d_view(0).dx2;
+        pr(IPZ,p) = mbsize.d_view(0).x3min + 0.5*mbsize.d_view(0).dx3;
+        pi(PGID,p) = gids;
+        pi(PLASTMOVE,p) = -1;
+        const int q = nf0 + (p - npold);
+        if (q < nnew_tot) {freelist(q) = p;}
+      });
+    }
+
+    // 4. fill the slots: cell centre (on-lattice, like the initial seeding), mass mp,
+    //    new unique tag. IPTIN = -1 / PSIDE = 0 so RecordBandEvents treats the tracer as
+    //    "entry side unknown": a visit that starts with an in-band injection is never
+    //    added to the residence histogram (its true entry time is not known).
+    auto pr = prtcl_rdata;
+    auto pi = prtcl_idata;
+    const int nr = nrdata, ni = nidata;
+    const bool trk = track_events;
+    const int tag0 = inject_tag_base + myrank + nranks*inject_tag_count;
+    for (auto &w : faces) {
+      if (w.nnew == 0) continue;
+      auto cnt = w.cnt;
+      auto off = w.off;
+      const int d = w.d, s = w.s, na = w.na, nb = w.nb, n0 = w.n0;
+      par_for("inj_fill", DevExeSpace(), 0, (nmb-1), 0, (na-1), 0, (nb-1),
+      KOKKOS_LAMBDA(const int m, const int a, const int b) {
+        const int idx = (m*na + a)*nb + b;
+        const int n = cnt(idx);
+        if (n == 0) return;
+        int i, j, k;                       // active cell next to the face
+        if (d == 1) {
+          k = ks + a;  j = js + b;  i = (s == 0) ? is : ie;
+        } else if (d == 2) {
+          k = ks + a;  i = is + b;  j = (s == 0) ? js : je;
+        } else {
+          j = js + a;  i = is + b;  k = (s == 0) ? ks : ke;
+        }
+        const Real x = CellCenterX(i-is, nx1, mbsize.d_view(m).x1min, mbsize.d_view(m).x1max);
+        const Real y = CellCenterX(j-js, nx2, mbsize.d_view(m).x2min, mbsize.d_view(m).x2max);
+        const Real z = CellCenterX(k-ks, nx3, mbsize.d_view(m).x3min, mbsize.d_view(m).x3max);
+        for (int q=0; q<n; ++q) {
+          const int g = n0 + off(idx) + q;   // global index of this new tracer this step
+          const int p = freelist(g);
+          for (int r=0; r<nr; ++r) {pr(r,p) = 0.0;}
+          for (int r=0; r<ni; ++r) {pi(r,p) = 0;}
+          pr(IPX,p) = x;
+          pr(IPY,p) = y;
+          pr(IPZ,p) = z;
+          pr(IPM,p) = mp;
+          pi(PGID,p) = gids + m;
+          pi(PTAG,p) = tag0 + nranks*g;
+          pi(PLASTMOVE,p) = 0;
+          pi(PLASTLEVEL,p) = mblev.d_view(m);
+          if (trk) {
+            pr(IPTIN,p) = -1.0;
+            pi(PSIDE,p) = 0;
+          }
+        }
+      });
+    }
+    inject_tag_count += nnew_tot;
+  }
+
+  // 5. diagnostics every inject_diag_dcycle cycles (all ranks take part in the reduce):
+  //    mass injected per unit time through each face, and live/total tracer numbers.
+  //    Check the inlet against rho_wind * (v_wind - vframe_x) * (inlet area).
+  if ((pmy_pack->pmesh->ncycle + 1) % inject_diag_dcycle == 0) {
+    int nlive = 0;
+    if (nprtcl_thispack > 0) {
+      auto pi = prtcl_idata;
+      Kokkos::parallel_reduce("inj_nlive",
+        Kokkos::RangePolicy<>(DevExeSpace(), 0, nprtcl_thispack),
+        KOKKOS_LAMBDA(const int p, int &c) {
+          if (pi(PLASTMOVE,p) >= 0) {c += 1;}
+        }, Kokkos::Sum<int>(nlive));
+    }
+    Real buf[9], gbuf[9];
+    for (int f=0; f<6; ++f) {buf[f] = inject_mface[f];}
+    buf[6] = inject_ntot;
+    buf[7] = static_cast<Real>(nlive);
+    buf[8] = static_cast<Real>(nprtcl_thispack);
+#if MPI_PARALLEL_ENABLED
+    MPI_Reduce(buf, gbuf, 9, MPI_ATHENA_REAL, MPI_SUM, 0, MPI_COMM_WORLD);
+#else
+    for (int f=0; f<9; ++f) {gbuf[f] = buf[f];}
+#endif
+    if (myrank == 0) {
+      Real dtw = t_end - inject_tlast;
+      dtw = (dtw > 0.0) ? dtw : 1.0;
+      std::printf("[INJECT] t=%.4e  dM/dt: ix1=%.4e ox1=%.4e ix2=%.4e ox2=%.4e "
+                  "ix3=%.4e ox3=%.4e  new=%.0f  live=%.0f  slots=%.0f\n",
+                  static_cast<double>(t_end),
+                  static_cast<double>(gbuf[0]/dtw), static_cast<double>(gbuf[1]/dtw),
+                  static_cast<double>(gbuf[2]/dtw), static_cast<double>(gbuf[3]/dtw),
+                  static_cast<double>(gbuf[4]/dtw), static_cast<double>(gbuf[5]/dtw),
+                  static_cast<double>(gbuf[6]), static_cast<double>(gbuf[7]),
+                  static_cast<double>(gbuf[8]));
+      std::fflush(stdout);
+    }
+    for (int f=0; f<6; ++f) {inject_mface[f] = 0.0;}
+    inject_ntot = 0.0;
+    inject_tlast = t_end;
+  }
+  return TaskStatus::complete;
 }
 
 } // namespace particles
