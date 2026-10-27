@@ -104,13 +104,25 @@ class Particles {
   Kokkos::View<int, DevMemSpace> track_evcount;  // number of exits this step
   std::FILE *track_evfp = nullptr;    // raw event file (one per rank)
 
-  // [TRACK] running histogram of residence times, split into 4 classes by entry and
-  // exit side (0 = hot->hot, 1 = hot->cold, 2 = cold->hot, 3 = cold->cold)
+  // [TRACK] running histogram of residence times, split into classes by entry and
+  // exit side.
+  // [BND] changed: 9 classes instead of 4. Sides are hot (0), cold (1) and boundary (2):
+  //   entry "boundary" = tracer was injected while already in the band,
+  //   exit  "boundary" = tracer left the domain (and was frozen) while in the band.
+  //   class = 3*entry + exit:
+  //     0 hot->hot   1 hot->cold   2 hot->bnd
+  //     3 cold->hot  4 cold->cold  5 cold->bnd
+  //     6 bnd->hot   7 bnd->cold   8 bnd->bnd
+  // was: 4 classes (0 hot->hot, 1 hot->cold, 2 cold->hot, 3 cold->cold); visits that
+  //      ended at the domain boundary or started with an in-band injection were dropped.
+  static constexpr int track_ncls = 9;  // [BND] added
   int  track_hist_nbins;              // number of log-spaced bins
   Real track_hist_rmin, track_hist_rmax;  // bin range in code time
   Real track_hist_dt;                 // write (and reset) the histogram this often
   Real track_hist_next = -1.0;        // time of the next write
-  DvceArray2D<Real> track_hist;       // (8, nbins): rows 0-3 counts, rows 4-7 mass
+  // [BND] (2*track_ncls, nbins): rows 0-8 counts, rows 9-17 mass
+  // was: (8, nbins): rows 0-3 counts, rows 4-7 mass
+  DvceArray2D<Real> track_hist;
   std::FILE *track_histfp = nullptr;  // histogram file (rank 0 only)
 
   // [INJECT] equal-mass tracers injected wherever gas flows IN through a physical

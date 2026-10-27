@@ -465,6 +465,7 @@ void Particles::RecordBandEvents() {
   Real lrmin = std::log10(track_hist_rmin);
   Real dlr = (std::log10(track_hist_rmax) - lrmin)/static_cast<Real>(nbins);
   auto &hist = track_hist;
+  const int ncls = track_ncls;             // [BND] added: 9 classes
 
   if (raw) {
     // at most one exit per tracer per step, so np rows is always enough
@@ -476,7 +477,38 @@ void Particles::RecordBandEvents() {
 
   par_for("track_events", DevExeSpace(), 0, (np-1),
   KOKKOS_LAMBDA(const int p) {
-    if (pi(PLASTMOVE,p) < 0) return;       // frozen: left through the outflow boundary
+    // [BND] changed: a tracer that left the domain this step was frozen in the particle
+    // exchange (bvals_part.cpp), which runs before this task, but it still carries its
+    // IPTIN / PSIDE. If it was in the band, its visit ended at the boundary: log it with
+    // exit side "boundary" (exit index 2). Then set IPTIN = -3 ("frozen, done") so it is
+    // never logged twice, and so InjectAtBoundaries knows the slot may be reused.
+    // was:
+    //   if (pi(PLASTMOVE,p) < 0) return;   // frozen: left through the outflow boundary
+    //   (the visit of a tracer that left while in the band was silently dropped)
+    if (pi(PLASTMOVE,p) < 0) {
+      Real tinf = pr(IPTIN,p);
+      if (tinf > -2.5) {                   // not yet handled
+        int entry = pi(PSIDE,p);
+        if (!first && tinf >= 0.0 && entry != 0) {
+          int e = (entry == 1) ? 0 : ((entry == -1) ? 1 : 2);
+          int cls = 3*e + 2;
+          Real res = t_end - tinf;
+          int bin = static_cast<int>((log10(res) - lrmin)/dlr);
+          bin = (bin < 0) ? 0 : ((bin >= nbins) ? nbins - 1 : bin);
+          Kokkos::atomic_add(&hist(cls, bin), 1.0);
+          Kokkos::atomic_add(&hist(ncls + cls, bin), pr(IPM,p));
+          if (raw) {
+            int n = Kokkos::atomic_fetch_add(&evn(), 1);
+            evb(n,0) = static_cast<Real>(pi(PTAG,p));
+            evb(n,1) = tinf;
+            evb(n,2) = t_end;
+            evb(n,3) = 2.0;
+          }
+        }
+        pr(IPTIN,p) = -3.0;
+      }
+      return;
+    }
     int m = pi(PGID,p) - gids;
     if (m < 0 || m >= nmb) return;
     int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
@@ -503,12 +535,17 @@ void Particles::RecordBandEvents() {
       if (tin >= 0.0) {                    // left this step: this visit is complete
         int entry = pi(PSIDE,p);
         if (entry != 0) {
-          int cls = 2*((entry == 1) ? 0 : 1) + ((side == 1) ? 0 : 1);
+          // [BND] changed: 3 entry sides (hot, cold, boundary = injected in band) and
+          // class = 3*entry + exit. was:
+          //   int cls = 2*((entry == 1) ? 0 : 1) + ((side == 1) ? 0 : 1);
+          //   ... hist(4 + cls, bin) ...
+          int e = (entry == 1) ? 0 : ((entry == -1) ? 1 : 2);
+          int cls = 3*e + ((side == 1) ? 0 : 1);
           Real res = t_end - tin;
           int bin = static_cast<int>((log10(res) - lrmin)/dlr);
           bin = (bin < 0) ? 0 : ((bin >= nbins) ? nbins - 1 : bin);  // edges clamp
           Kokkos::atomic_add(&hist(cls, bin), 1.0);
-          Kokkos::atomic_add(&hist(4 + cls, bin), pr(IPM,p));
+          Kokkos::atomic_add(&hist(ncls + cls, bin), pr(IPM,p));
         }
         if (raw) {
           int n = Kokkos::atomic_fetch_add(&evn(), 1);
@@ -572,11 +609,12 @@ void Particles::WriteResidenceHistogram(Real t_end) {
   }, mband, nband);
 
   auto h_hist = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), track_hist);
-  int nval = 8*nbins + 2;
+  const int ncls = track_ncls;   // [BND] added; was: 4 classes, 8 rows
+  int nval = 2*ncls*nbins + 2;   // [BND] was: int nval = 8*nbins + 2;
   std::vector<Real> buf(nval), gbuf(nval);
   buf[0] = mband;
   buf[1] = nband;
-  for (int r=0; r<8; ++r) {
+  for (int r=0; r<2*ncls; ++r) {   // [BND] was: for (int r=0; r<8; ++r) {
     for (int b=0; b<nbins; ++b) {buf[2 + r*nbins + b] = h_hist(r,b);}
   }
 #if MPI_PARALLEL_ENABLED
@@ -590,10 +628,11 @@ void Particles::WriteResidenceHistogram(Real t_end) {
     std::fprintf(track_histfp, "%.8e %.8e %.6e %.0f", static_cast<double>(t_end),
                  static_cast<double>(interval), static_cast<double>(gbuf[0]),
                  static_cast<double>(gbuf[1]));
-    for (int n=0; n<4*nbins; ++n) {
+    // [BND] was: n<4*nbins (counts) and n=4*nbins..8*nbins (mass)
+    for (int n=0; n<ncls*nbins; ++n) {
       std::fprintf(track_histfp, " %.0f", static_cast<double>(gbuf[2 + n]));
     }
-    for (int n=4*nbins; n<8*nbins; ++n) {
+    for (int n=ncls*nbins; n<2*ncls*nbins; ++n) {
       std::fprintf(track_histfp, " %.6e", static_cast<double>(gbuf[2 + n]));
     }
     std::fprintf(track_histfp, "\n");
@@ -744,10 +783,16 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
     Kokkos::deep_copy(nfound, 0);
     {
       auto pi = prtcl_idata;
+      auto pr = prtcl_rdata;            // [BND] added
+      const bool trk = track_events;    // [BND] added
       const int np = nprtcl_thispack;
       par_for("inj_free", DevExeSpace(), 0, (np-1),
       KOKKOS_LAMBDA(const int p) {
-        if (pi(PLASTMOVE,p) < 0) {
+        // [BND] changed: with track_events, only reuse a frozen slot after
+        // RecordBandEvents has logged its last visit (IPTIN = -3). A tracer frozen in this
+        // step's exchange is logged later in this step and becomes free next step.
+        // was: if (pi(PLASTMOVE,p) < 0) {
+        if (pi(PLASTMOVE,p) < 0 && (!trk || pr(IPTIN,p) < -2.5)) {
           int n = Kokkos::atomic_fetch_add(&nfound(), 1);
           if (n < nnew_tot) {freelist(n) = p;}
         }
@@ -770,6 +815,7 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
       auto pi = prtcl_idata;
       const int nr = nrdata, ni = nidata;
       const int nf0 = nfree;
+      const bool trk = track_events;    // [BND] added
       par_for("inj_grow", DevExeSpace(), npold, (npnew-1),
       KOKKOS_LAMBDA(const int p) {
         for (int r=0; r<nr; ++r) {pr(r,p) = 0.0;}
@@ -779,6 +825,9 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
         pr(IPZ,p) = mbsize.d_view(0).x3min + 0.5*mbsize.d_view(0).dx3;
         pi(PGID,p) = gids;
         pi(PLASTMOVE,p) = -1;
+        // [BND] added: spare slots are "frozen, done", so RecordBandEvents never logs
+        // them (IPTIN = 0 would look like a visit that started at t = 0)
+        if (trk) {pr(IPTIN,p) = -3.0;}
         const int q = nf0 + (p - npold);
         if (q < nnew_tot) {freelist(q) = p;}
       });
@@ -829,7 +878,11 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
           pi(PLASTLEVEL,p) = mblev.d_view(m);
           if (trk) {
             pr(IPTIN,p) = -1.0;
-            pi(PSIDE,p) = 0;
+            // [BND] was: pi(PSIDE,p) = 0;  ("entry unknown": an in-band injection was
+            // never logged). Now 2 = "entered from the boundary": if the new tracer is
+            // in the band, its visit starts now and is logged in the bnd->... classes.
+            // If it is outside the band, RecordBandEvents overwrites PSIDE with +1/-1.
+            pi(PSIDE,p) = 2;
           }
         }
       });

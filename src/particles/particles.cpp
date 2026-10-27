@@ -196,11 +196,13 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
                  static_cast<double>(track_tlo), static_cast<double>(track_thi));
     std::fprintf(track_evfp, "# columns: tag t_in t_out exit_side\n");
     std::fprintf(track_evfp, "# t_in = end of first step in band, t_out = end of first "
-                 "step out of band; exit_side +1 = hot, -1 = cold\n");
+                 "step out of band; exit_side +1 = hot, -1 = cold, "
+                 "2 = left the domain\n");   // [BND] was: "... -1 = cold\n"
   }
   if (track_events) {
     track_evcount = Kokkos::View<int, DevMemSpace>("track_evcount");
-    track_hist = DvceArray2D<Real>("track_hist", 8, track_hist_nbins);
+    // [BND] was: DvceArray2D<Real>("track_hist", 8, track_hist_nbins);
+    track_hist = DvceArray2D<Real>("track_hist", 2*track_ncls, track_hist_nbins);
     if (global_variable::my_rank == 0) {
       std::string fname = pin->GetString("job","basename") + ".reshist.txt";
       track_histfp = std::fopen(fname.c_str(),"w");
@@ -217,13 +219,21 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
       Real l0 = std::log10(track_hist_rmin);
       Real l1 = std::log10(track_hist_rmax);
       for (int b=0; b<=track_hist_nbins; ++b) {
-        std::fprintf(track_histfp, " %.4f",
+        // [BND] was " %.4f": 6 decimals, the same as xagehist, so the two files' bin
+        // edges can be compared exactly
+        std::fprintf(track_histfp, " %.6f",
                      static_cast<double>(l0 + (l1 - l0)*b/track_hist_nbins));
       }
-      std::fprintf(track_histfp, "\n# classes: 0 hot->hot, 1 hot->cold, "
-                   "2 cold->hot, 3 cold->cold (entry side -> exit side)\n");
+      // [BND] was: "# classes: 0 hot->hot, 1 hot->cold, 2 cold->hot, 3 cold->cold ..."
+      //       and "counts[class][bin] (4*nbins), then mass[class][bin] (4*nbins)"
+      std::fprintf(track_histfp, "\n# nclasses %d : hot->hot hot->cold hot->bnd "
+                   "cold->hot cold->cold cold->bnd bnd->hot bnd->cold bnd->bnd\n",
+                   track_ncls);
+      std::fprintf(track_histfp, "# (entry side -> exit side; bnd entry = injected in "
+                   "band, bnd exit = left the domain while in band)\n");
       std::fprintf(track_histfp, "# columns: time interval m_band n_band, then "
-                   "counts[class][bin] (4*nbins), then mass[class][bin] (4*nbins)\n");
+                   "counts[class][bin] (%d*nbins), then mass[class][bin] (%d*nbins)\n",
+                   track_ncls, track_ncls);
       std::fprintf(track_histfp, "# counts/mass are for visits that ENDED in this "
                    "interval; m_band, n_band = tracer mass/number in band at time\n");
       std::fflush(track_histfp);
