@@ -11,7 +11,9 @@
 //!       [0] magic number 43   [1] ntot = number of tracers in the file
 //!       [2] nrdata            [3] nidata
 //!       [4] ncycle            [5] number of ranks that wrote the file
-//!       [6] time (the 8 bytes of a double)   [7] 0 (reserved)
+//!       [6] time (the 8 bytes of a double)
+//!       [7] next free tag: above every tag used so far in the run, including tracers
+//!           that left the domain (which are not written). [RST] was: 0 (reserved)
 //!   - Data: nrdata + nidata columns of ntot doubles each, in this order:
 //!       prtcl_rdata(0..nrdata-1), then prtcl_idata(0..nidata-1) (integers stored as
 //!       doubles, exact below 2^53). Within each column the tracers of rank 0 come
@@ -165,13 +167,21 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   }
   npout_total = static_cast<int>(ntot);
 
+  // [RST] added: first tag never used in the run (max over ranks), stored in header[7] so
+  // the restarted run never reuses the tag of a tracer that has left the domain
+  int tag_next = pp->LocalNextFreeTag();
+#if MPI_PARALLEL_ENABLED
+  MPI_Allreduce(MPI_IN_PLACE, &tag_next, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+#endif
+
   IOWrapper partfile;
   partfile.Open(fname.c_str(), IOWrapper::FileMode::write, single_file_per_rank);
 
   // header
   const std::size_t hbytes = 8*sizeof(int64_t);
   if (myrank == 0 || single_file_per_rank) {
-    int64_t header[8] = {43, ntot, nr, ni, pm->ncycle, nranks, 0, 0};
+    // [RST] changed: header[7] = tag_next. was: {43, ntot, nr, ni, ncycle, nranks, 0, 0}
+    int64_t header[8] = {43, ntot, nr, ni, pm->ncycle, nranks, 0, tag_next};
     double t = static_cast<double>(pm->time);
     std::memcpy(&header[6], &t, sizeof(double));
     if (partfile.Write_any_type(header, hbytes, "byte", single_file_per_rank) != hbytes) {
@@ -224,8 +234,10 @@ void ParticleRestartOutput::WriteOutputFile(Mesh *pm, ParameterInput *pin) {
   gsum = lsum;
 #endif
   if (myrank == 0) {
-    std::printf("[RST] wrote %.0f tracers to %s (cycle %d t = %.10e)\n", gsum[ncols],
-                fname.c_str(), pm->ncycle, static_cast<double>(pm->time));
+    // [RST] changed: also prints the next free tag
+    std::printf("[RST] wrote %.0f tracers to %s (cycle %d t = %.10e, next free tag %d)\n",
+                gsum[ncols], fname.c_str(), pm->ncycle, static_cast<double>(pm->time),
+                tag_next);
     std::printf("[RST]   column sums: real");
     for (int c=0; c<nr; ++c) {std::printf(" %.10e", gsum[c]);}
     std::printf("  int");

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>    // [TAGCHK] std::numeric_limits<int>::max()
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -719,7 +720,9 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
 #if MPI_PARALLEL_ENABLED
     MPI_Allreduce(MPI_IN_PLACE, &maxtag, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
 #endif
-    inject_tag_base = maxtag + 1;
+    // [RST] changed: also above every tag used before a restart (rst_tag_next), since
+    // tracers that left the domain are not in the restart file. was: maxtag + 1
+    inject_tag_base = std::max(maxtag + 1, rst_tag_next);
     inject_tag_count = 0;
     inject_tlast = pmy_pack->pmesh->time;
     inject_init = true;
@@ -795,6 +798,37 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
   inject_ntot += static_cast<Real>(nnew_tot);
 
   if (nnew_tot > 0) {
+    // [TAGCHK] added: tags are 32-bit ints (PTAG in prtcl_idata) and this rank's tags
+    // advance by nranks per injected tracer. Compute the largest tag this step would
+    // hand out in 64-bit, so the check cannot overflow itself. Warn once past
+    // 75% of INT_MAX; stop before a tag would wrap (wrapped tags go negative and
+    // collide, which corrupts tracking/events and makes the restart reader abort).
+    {
+      const int64_t imax = static_cast<int64_t>(std::numeric_limits<int>::max());
+      const int64_t last_tag = static_cast<int64_t>(inject_tag_base) + myrank +
+          static_cast<int64_t>(nranks)*(static_cast<int64_t>(inject_tag_count) +
+                                        nnew_tot - 1);
+      if (last_tag > imax) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "[INJECT] rank " << myrank << ": next tracer tag "
+                  << last_tag << " exceeds the 32-bit tag limit " << imax
+                  << " (tag base " << inject_tag_base << ", " << inject_tag_count
+                  << " tracers injected on this rank, " << nranks << " ranks)."
+                  << std::endl << "Tags would wrap and repeat. Restart from the last "
+                  << "restart file with fewer ranks or a larger particles/inject_mass, "
+                  << "or make PTAG 64-bit." << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      if (!inject_tag_warned && last_tag > (imax/4)*3) {
+        std::cout << "[INJECT] WARNING: rank " << myrank << " tracer tags have reached "
+                  << last_tag << " = " << 100.0*static_cast<double>(last_tag)/
+                     static_cast<double>(imax)
+                  << "% of the 32-bit limit; the run stops when it is reached"
+                  << std::endl;
+        inject_tag_warned = true;
+      }
+    }
+
     // 2. free slots: tracers frozen after leaving the domain (PLASTMOVE < 0)
     DvceArray1D<int> freelist("inj_free", nnew_tot);
     Kokkos::View<int, DevMemSpace> nfound("inj_nfound");

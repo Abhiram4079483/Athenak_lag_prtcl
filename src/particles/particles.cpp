@@ -425,6 +425,31 @@ void Particles::CreateParticleTags(ParameterInput *pin) {
 }
 
 //----------------------------------------------------------------------------------------
+//! \fn int Particles::LocalNextFreeTag
+//! \brief [RST] added. A tag above every tag this rank has used or knows of: the largest
+//! tag in any slot (frozen slots included), the injector's next tag, and the value read
+//! from the restart file. The MPI max over ranks is the run's first never-used tag.
+
+int Particles::LocalNextFreeTag() {
+  int maxtag = -1;
+  if (nprtcl_thispack > 0) {
+    auto pi0 = prtcl_idata;
+    Kokkos::parallel_reduce("rst_maxtag",
+      Kokkos::RangePolicy<>(DevExeSpace(), 0, nprtcl_thispack),
+      KOKKOS_LAMBDA(const int p, int &mx) {
+        if (pi0(PTAG,p) > mx) {mx = pi0(PTAG,p);}
+      }, Kokkos::Max<int>(maxtag));
+  }
+  int next = std::max(maxtag + 1, rst_tag_next);
+  if (inject_init) {
+    // injected tags are base + rank + nranks*k for k < count on every rank, so all of
+    // them are below base + nranks*max_count; the MPI max in the writer covers max_count
+    next = std::max(next, inject_tag_base + global_variable::nranks*inject_tag_count);
+  }
+  return next;
+}
+
+//----------------------------------------------------------------------------------------
 //! \fn TaskStatus Particles::ReadRestartTask
 //! \brief [RST] added. First task of the particle task list on a restart: reads the
 //! tracers once, before the first push, then does nothing on later steps.
@@ -506,6 +531,7 @@ void Particles::ReadParticleRestart() {
     ni_f = static_cast<int>(h[3]);
     f_ncycle = h[4];
     std::memcpy(&f_time, &h[6], sizeof(double));
+    rst_tag_next = static_cast<int>(h[7]);   // [RST] added: 0 in files written before
     ncols = nr_f + ni_f;
     for (int c=0; c<nr_f; ++c) {dkind.push_back(c < nrdata ? 0 : -1); didx.push_back(c);}
     for (int c=0; c<ni_f; ++c) {
@@ -688,6 +714,24 @@ void Particles::ReadParticleRestart() {
           "to MeshBlocks that are not on any rank: the mesh differs from the writing run");
   }
 
+  // [RST] added: next free tag. Files without it (old format, or magic 43 written before
+  // header[7] was used) only give the largest tag still in the domain, so tags of tracers
+  // that had already left may be given out again to injected tracers.
+  if (rst_tag_next <= 0) {
+    int mx = -1;
+    for (int p=0; p<nsel; ++p) {mx = std::max(mx, h_i(PTAG,p));}
+#if MPI_PARALLEL_ENABLED
+    MPI_Allreduce(MPI_IN_PLACE, &mx, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD);
+#endif
+    rst_tag_next = mx + 1;
+    if (myrank == 0) {
+      std::cout << "[RST] WARNING: " << rst_file << " does not store the next free tag; "
+                << "using (largest tag in the file) + 1 = " << rst_tag_next << ". Tags of "
+                << "tracers that left the domain before the restart may be reused."
+                << std::endl;
+    }
+  }
+
   // 7. summary with column sums, to compare with the line the writer printed
   const int nsum = nrdata + nidata + 1;
   std::vector<double> lsum(nsum, 0.0), gsum(nsum, 0.0);
@@ -708,6 +752,7 @@ void Particles::ReadParticleRestart() {
       std::printf(", written at cycle %lld t = %.10e",
                   static_cast<long long>(f_ncycle), f_time);
     }
+    std::printf(", next free tag %d", rst_tag_next);   // [RST] added
     std::printf(")\n[RST]   column sums: real");
     for (int c=0; c<nrdata; ++c) {std::printf(" %.10e", gsum[c]);}
     std::printf("  int");

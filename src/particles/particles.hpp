@@ -136,6 +136,7 @@ class Particles {
   int  inject_diag_dcycle = 1000;     // print injection rates every this many cycles
   bool inject_init = false;           // tag base computed yet?
   bool inject_warned = false;         // warned about inject_mass = 0?
+  bool inject_tag_warned = false;     // [TAGCHK] warned that tags are near INT_MAX?
   int  inject_tag_base = 0;           // first tag free for injected tracers (all ranks)
   int  inject_tag_count = 0;          // tracers injected so far on this rank
   DvceArray4D<Real> inject_res1;      // fractional tracer carry on x1 faces (side,m,k,j)
@@ -153,6 +154,12 @@ class Particles {
   bool rst_pending = false;           // restart file not read yet
   std::string rst_file;               // <particles>/restart_file
   ParameterInput *rst_pin = nullptr;  // to clear restart_file once it has been read
+  // [RST] added: first tag never used by any tracer of the run so far (including tracers
+  // that left the domain, which are not in the restart file). Read from header[7] of the
+  // particle restart file; 0 = unknown (old files). InjectAtBoundaries starts new tags at
+  // or above it, so a tag is never given to two different tracers across a restart.
+  int rst_tag_next = 0;
+  int LocalNextFreeTag();             // this rank's bound; the writer takes the MPI max
   void ReadParticleRestart();
   TaskStatus ReadRestartTask(Driver *pdriver, int stage);
 

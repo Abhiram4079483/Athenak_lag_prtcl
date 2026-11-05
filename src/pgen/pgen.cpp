@@ -588,139 +588,19 @@ ProblemGenerator::ProblemGenerator(ParameterInput *pin, Mesh *pm, IOWrapper resf
   // second argument true since this IS a restart
   CallProblemGenerator(pin, true);
 
-  // For particle restarts - prestartfile must be provided
-  if (pm->pmb_pack->ppart != nullptr) {
-    if (prestartfile == nullptr) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
-                << std::endl << "Particles are enabled but no particle restart file "
-                << "is specified." << std::endl
-                << "Use -p <file> command line option." << std::endl;
-      exit(EXIT_FAILURE);
-    }
-
-    if (global_variable::my_rank == 0) {
-      std::cout << "Starting particle restart... " << std::endl;
-    }
-
-    // check the header (2 x int64_t: magic number and particle count)
-    char *headerdata = new char[8];
-    int64_t magic_number = 0;
-    int64_t number_particles = 0;
-
-    // check header should be int == 42
-    if (prestartfile->Read_bytes_at(headerdata, 8, 1, 0, single_file_per_rank) != 1) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
-                << "Cannot read header byte from particle restart file" << std::endl;
-      exit(EXIT_FAILURE);
-    }
-    std::memcpy(&magic_number, headerdata, 8);
-    if (magic_number != 42) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
-                << "Particle restart file magic number is not 42, got " << magic_number << std::endl;  // NOLINT(whitespace/line_length)
-      exit(EXIT_FAILURE);
-    }
-
-    // read the number of particles
-    if (prestartfile->Read_bytes_at(headerdata, 8, 1, 8, single_file_per_rank) != 1) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
-                << "Cannot read number of particles from particle restart file" << std::endl;  // NOLINT(whitespace/line_length)
-      exit(EXIT_FAILURE);
-    }
-    std::memcpy(&number_particles, headerdata, 8);
-    std::cout << "Found " << number_particles << " particles in restart file" << std::endl;  // NOLINT(whitespace/line_length)
-    delete[] headerdata;
-
-    // read the data - gid, tag, plastmove, x, y, z (all as Real/double)
-    Real *gid_data = new Real[number_particles];
-    Real *tag_data = new Real[number_particles];
-    Real *plastmove_data = new Real[number_particles];
-    Real *X_data = new Real[number_particles];
-    Real *Y_data = new Real[number_particles];
-    Real *Z_data = new Real[number_particles];
-
-    std::size_t data_offset = 2 * sizeof(int64_t);  // After header (2 int64_t = 16 bytes)  // NOLINT(whitespace/line_length)
-
-    // Try reading as new 6-array format (with PLASTMOVE)
-    if (
-      (prestartfile->Read_Reals_at(gid_data, number_particles, data_offset, single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
-      (prestartfile->Read_Reals_at(tag_data, number_particles, data_offset + number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
-      (prestartfile->Read_Reals_at(plastmove_data, number_particles, data_offset + 2*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
-      (prestartfile->Read_Reals_at(X_data, number_particles, data_offset + 3*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
-      (prestartfile->Read_Reals_at(Y_data, number_particles, data_offset + 4*number_particles*sizeof(Real), single_file_per_rank) != number_particles) ||  // NOLINT(whitespace/line_length)
-      (prestartfile->Read_Reals_at(Z_data, number_particles, data_offset + 5*number_particles*sizeof(Real), single_file_per_rank) != number_particles)  // NOLINT(whitespace/line_length)
-     ) {
-      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl  // NOLINT(whitespace/line_length)
-                << "Cannot read particle data from particle restart file" << std::endl;
-      exit(EXIT_FAILURE);
-    }
-
-    // print the first 5 particles
-    std::cout << global_variable::my_rank << " GID: " << gid_data[0] << " " << gid_data[1] << " " << gid_data[2] << " " << gid_data[3] << " " << gid_data[4] << std::endl;  // NOLINT(whitespace/line_length)
-    std::cout << global_variable::my_rank << " TAG: " << tag_data[0] << " " << tag_data[1] << " " << tag_data[2] << " " << tag_data[3] << " " << tag_data[4] << std::endl;  // NOLINT(whitespace/line_length)
-    std::cout << global_variable::my_rank << " PLASTMOVE: " << plastmove_data[0] << " " << plastmove_data[1] << " " << plastmove_data[2] << " " << plastmove_data[3] << " " << plastmove_data[4] << std::endl;  // NOLINT(whitespace/line_length)
-    std::cout << global_variable::my_rank << " X: " << X_data[0] << " " << X_data[1] << " " << X_data[2] << " " << X_data[3] << " " << X_data[4] << std::endl;  // NOLINT(whitespace/line_length)
-    std::cout << global_variable::my_rank << " Y: " << Y_data[0] << " " << Y_data[1] << " " << Y_data[2] << " " << Y_data[3] << " " << Y_data[4] << std::endl;  // NOLINT(whitespace/line_length)
-    std::cout << global_variable::my_rank << " Z: " << Z_data[0] << " " << Z_data[1] << " " << Z_data[2] << " " << Z_data[3] << " " << Z_data[4] << std::endl;  // NOLINT(whitespace/line_length)
-
-    // figure out how many particles we need
-    int64_t nparticles_thispack = 0;
-    for (int64_t i=0; i<number_particles; i++) {
-      int gid = static_cast<int>(gid_data[i]);
-      for (int m=0; m<pm->pmb_pack->nmb_thispack; ++m) {
-        if (pm->pmb_pack->pmb->mb_gid.h_view(m) == gid) {
-          nparticles_thispack += 1;
-        }
-      }
-    }
-
-    // reallocate space for particles and get relevant pointers
-    pm->pmb_pack->ppart->ReallocateParticles(nparticles_thispack);
-
-    // populate dual array to add particles to device
-    // Order: gid, tag, plastmove, x, y, z
-    DualArray2D<Real> part_data("particle_syncdata", nparticles_thispack, 6);
-    int pidx = 0;
-    for (int64_t i=0; i<number_particles; i++) {
-      int gid = static_cast<int>(gid_data[i]);
-      for (int m=0; m<pm->pmb_pack->nmb_thispack; ++m) {
-        if (pm->pmb_pack->pmb->mb_gid.h_view(m) == gid) {
-          part_data.h_view(pidx,0) = gid_data[i];
-          part_data.h_view(pidx,1) = tag_data[i];
-          part_data.h_view(pidx,2) = plastmove_data[i];  // Preserve frozen/deleted status  // NOLINT(whitespace/line_length)
-          part_data.h_view(pidx,3) = X_data[i];
-          part_data.h_view(pidx,4) = Y_data[i];
-          part_data.h_view(pidx,5) = Z_data[i];
-          pidx += 1;
-        }
-      }
-    }
-
-    part_data.template modify<HostMemSpace>();
-    part_data.template sync<DevExeSpace>();
-
-    auto &pr = pm->pmb_pack->ppart->prtcl_rdata;
-    auto &pi = pm->pmb_pack->ppart->prtcl_idata;
-    bool snap_to_cell_center =
-      (pm->pmb_pack->ppart->pusher == ParticlesPusher::lagrangian_mc);
-
-    // Call helper function to initialize particles
-    InitializeParticlesFromRestart(
-        nparticles_thispack,
-        part_data,
-        pr,
-        pi,
-      snap_to_cell_center,
-        pm->pmb_pack->pmesh->multi_d,
-        pm->pmb_pack->pmesh->three_d,
-        pm->pmb_pack->pmb->mb_size.d_view,
-        pm->pmb_pack->pmb->mb_lev.d_view,
-        pm->pmb_pack->gids,
-        pm->pmb_pack->nmb_thispack,
-        pm->pmb_pack->pmesh->mb_indcs,
-        pm->pmb_pack->pmb->mb_bcs.d_view,
-        pm->pmb_pack->ppart->min_radius
-    );
-  } // end if restart for particles
+  // [RST] changed: particles are NOT read here any more. On a restart they are read by
+  // Particles::ReadRestartTask from <particles>/restart_file (magic-43 format written by
+  // res_prtcl.cpp, which also stores mass, band state and the next free tag).
+  // was: this block required "-p <file>", read the magic-42 format (gid, tag, plastmove,
+  //      x, y, z) and called InitializeParticlesFromRestart(). It ran before the new
+  //      reader, so with the new writer every restart stopped here ("no particle restart
+  //      file is specified", or "magic number is not 42").
+  if (pm->pmb_pack->ppart != nullptr && prestartfile != nullptr &&
+      global_variable::my_rank == 0) {
+    std::cout << "[RST] WARNING: the -p option is ignored; particles are read from "
+              << "<particles>/restart_file (e.g. particles/restart_file="
+              << "prst/<basename>.<id>.NNNNN.prtclrst)" << std::endl;
+  }
 
   // Check that user defined BCs were enrolled if needed
   if (user_bcs) {
