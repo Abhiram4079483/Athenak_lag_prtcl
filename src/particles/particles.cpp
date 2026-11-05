@@ -304,6 +304,78 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
       }   // [RST] added
     }
   }
+  // [AGE] added: whole block (down to the end of "if (track_agehist)"). Reads the new
+  // input flag <particles>/track_agehist (default false, so old runs are unchanged),
+  // allocates the device accumulators track_age (curves B, C, D) and opens
+  // <basename>.agehist.txt on rank 0 ("w" on a new run, "a" + marker on a restart, as for
+  // reshist) and writes its header with the column numbers. Needs track_events = true,
+  // because it reuses the band state IPTIN / PSIDE that RecordBandEvents maintains.
+  track_agehist = pin->GetOrAddBoolean("particles","track_agehist",false);
+  if (track_agehist && !track_events) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "particles/track_agehist needs track_events = true"
+              << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  if (track_agehist) {
+    track_age = DvceArray1D<Real>("track_age", AgeSize());
+    Kokkos::deep_copy(track_age, 0.0);
+    if (global_variable::my_rank == 0) {
+      std::string fname = pin->GetString("job","basename") + ".agehist.txt";
+      track_agefp = std::fopen(fname.c_str(), rst_is_restart ? "a" : "w");
+      if (track_agefp == nullptr) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "Could not open " << fname << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      if (rst_is_restart) {
+        std::fprintf(track_agefp, "# [RST] restart at t = %.10e cycle %d: earlier rows "
+                     "with time > this are superseded\n",
+                     static_cast<double>(pmy_pack->pmesh->time), pmy_pack->pmesh->ncycle);
+      } else {
+        const int nb = track_hist_nbins;
+        std::fprintf(track_agefp, "# tracer current-age diagnostics, band %g <= T < %g K "
+                     "(host-cell T, same as reshist), accumulated every step with "
+                     "weight dt\n", static_cast<double>(track_tlo),
+                     static_cast<double>(track_thi));
+        std::fprintf(track_agefp, "# nbins %d  log10 edges (code time):", nb);
+        Real l0 = std::log10(track_hist_rmin);
+        Real l1 = std::log10(track_hist_rmax);
+        for (int b=0; b<=nb; ++b) {
+          std::fprintf(track_agefp, " %.6f", static_cast<double>(l0 + (l1 - l0)*b/nb));
+        }
+        std::fprintf(track_agefp, "\n# ages below/above the range go into the first/last "
+                     "bin (age 0 -> first bin), as in reshist and xagehist\n");
+        std::fprintf(track_agefp, "# columns (0-based):\n"
+          "#  0 t_end  1 interval\n"
+          "#  B (tracers in band, a = t - t_in):\n"
+          "#  2 B_M = sum m dt  3 B_MA = sum m a dt  4 B_MA2 = sum m a^2 dt\n"
+          "#  5 B_Munk = sum m dt of in-band tracers with unknown entry (in band at start)\n"
+          "#  6 .. %d  B_H[bin] = sum m dt\n", 5 + nb);
+        int o = 6 + nb;
+        std::fprintf(track_agefp,
+          "#  D (band cells, abar_c = mass-weighted mean age of known-age tracers in c):\n"
+          "#  %d D_Mc = sum M_c dt (cells with >= 1 known-age tracer)  "
+          "%d D_McA = sum M_c abar dt\n"
+          "#  %d D_Mc_empty = sum M_c dt (band cells with no tracer)\n"
+          "#  %d D_Mp = sum m_cell dt  %d D_MpA = sum m_cell abar dt  "
+          "%d D_MpA2 = sum m_cell abar^2 dt\n"
+          "#  %d D_Mc_unk = sum M_c dt (band cells whose tracers all have unknown age)\n"
+          "#  %d .. %d D_Hc[bin] (weight M_c dt)   %d .. %d D_Hp[bin] (weight m_cell dt)\n",
+          o, o+1, o+2, o+3, o+4, o+5, o+6, o+7, o+6+nb, o+7+nb, o+6+2*nb);
+        o += 7 + 2*nb;
+        std::fprintf(track_agefp,
+          "#  C (completed visits, same classes and timing as reshist): %d .. %d\n"
+          "#     C[class][bin] = sum_j m_j |bin intersect [0,tau_j)|, first bin from 0, last to "
+          "infinity\n"
+          "#     predicted age PDF: P_C(bin) = sum_classes C / sum_classes,bins C\n",
+          o, o + track_ncls*nb - 1);
+        std::fprintf(track_agefp, "# Var(a) = B_MA2/B_M - (B_MA/B_M)^2; between-cell "
+                     "part = D_MpA2/D_Mp - (D_MpA/D_Mp)^2\n");
+      }
+      std::fflush(track_agefp);
+    }
+  }
   if (track_on) {
     if (global_variable::my_rank == 0) {
       std::string fname = pin->GetString("job","basename") + ".track.txt";
@@ -368,6 +440,8 @@ Particles::~Particles() {
   if (track_fp != nullptr) {std::fclose(track_fp);}   // [TRACK]
   if (track_evfp != nullptr) {std::fclose(track_evfp);}   // [TRACK]
   if (track_histfp != nullptr) {std::fclose(track_histfp);}   // [TRACK]
+  // [AGE] added: close <basename>.agehist.txt (opened when particles/track_agehist = true)
+  if (track_agefp != nullptr) {std::fclose(track_agefp);}
 }
 
 //----------------------------------------------------------------------------------------

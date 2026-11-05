@@ -126,6 +126,29 @@ class Particles {
   DvceArray2D<Real> track_hist;
   std::FILE *track_histfp = nullptr;  // histogram file (rank 0 only)
 
+  // [AGE] added: all members and functions down to WriteAgeHistogram are new.
+  // Current-age diagnostics for the visit-duration vs age comparison,
+  // accumulated every step (weight dt) and written with reshist to <basename>.agehist.txt.
+  // Same log bins as reshist / xagehist. Curves (A = reshist, E = xagehist):
+  //   B  tracer current-age histogram, weight m_p*dt
+  //   C  age PDF predicted from completed visits: each visit adds m_j*|bin intersect [0,tau_j)|
+  //      (per class, like reshist), i.e. the survival-function integral over each bin
+  //   D  histogram of particle-derived cell-mean ages over band cells, weighted by
+  //      M_c*dt and by (tracer mass in cell)*dt
+  bool track_agehist = false;         // <particles>/track_agehist
+  DvceArray1D<Real> track_age;        // accumulators, layout in AgeOff* below
+  DvceArray5D<Real> track_cellsum;    // (nmb, 4, nx3, nx2, nx1): in-band tracer sums
+                                      //   m, m*a, m*a^2 (known age), m (unknown age)
+  std::FILE *track_agefp = nullptr;   // age histogram file (rank 0 only)
+  // offsets into track_age
+  static constexpr int age_nB = 4;    // B scalars: M, M*a, M*a^2, M_unknown_age
+  static constexpr int age_nD = 7;    // D scalars, see WriteAgeHistogram header
+  int AgeOffD() const {return age_nB + track_hist_nbins;}
+  int AgeOffC() const {return AgeOffD() + age_nD + 2*track_hist_nbins;}
+  int AgeSize() const {return AgeOffC() + track_ncls*track_hist_nbins;}
+  void AccumulateCellMeanAges(Real dt);  // [AGE] curve D
+  void WriteAgeHistogram(Real t_end, Real interval);   // [AGE]
+
   // [INJECT] equal-mass tracers injected wherever gas flows IN through a physical
   // (non-periodic) domain boundary, so the tracer field keeps following the gas mass.
   // Uses the same time-integrated face mass flux (uflxidnsaved) as the MC pusher.

@@ -33,6 +33,34 @@
 #endif
 
 namespace particles {
+
+//----------------------------------------------------------------------------------------
+// [AGE] added: two new device helper functions (AgeBin, AddSurvival) for the current-age
+// diagnostics. Nothing that existed before calls them.
+
+// log bin of an age, clamped to [0, nb-1]; a <= 0 goes into the first bin
+KOKKOS_INLINE_FUNCTION
+int AgeBin(const Real a, const Real lrmin, const Real dlr, const int nb) {
+  int b = 0;
+  if (a > 0.0) {b = static_cast<int>(floor((log10(a) - lrmin)/dlr));}
+  return (b < 0) ? 0 : ((b > nb - 1) ? nb - 1 : b);
+}
+
+// curve C: a completed visit of duration tau and mass m adds m*|[lo_b,hi_b) intersect [0,tau)|
+// to each bin b, with lo_0 = 0 and hi_{nb-1} = infinity (the same clamping as AgeBin).
+// Summed over visits this is the bin integral of sum_j m_j 1{tau_j > a}; dividing by the
+// total (= sum_j m_j tau_j) gives the predicted stationary current-age PDF.
+KOKKOS_INLINE_FUNCTION
+void AddSurvival(const DvceArray1D<Real> &acc, const int off, const Real tau,
+                 const Real m, const Real lrmin, const Real dlr, const int nb) {
+  for (int b=0; b<nb; ++b) {
+    Real lo = (b == 0) ? 0.0 : pow(10.0, lrmin + b*dlr);
+    if (lo >= tau) break;
+    Real hi = (b == nb - 1) ? tau : fmin(tau, pow(10.0, lrmin + (b + 1)*dlr));
+    Kokkos::atomic_add(&acc(off + b), m*(hi - lo));
+  }
+}
+
 //----------------------------------------------------------------------------------------
 //! \fn  void Particles::AssembleTasks
 //! \brief Adds hydro tasks to appropriate task lists used by time integrators.
@@ -494,6 +522,26 @@ void Particles::RecordBandEvents() {
   auto &evb = track_evbuf;
   auto &evn = track_evcount;
 
+  // [AGE] added: this block is new. Sets up the current-age diagnostics when
+  // particles/track_agehist = true: (re)allocates the per-cell scratch array track_cellsum
+  // if the MeshBlock count changed (AMR) and zeroes it every step. Inside the loop below,
+  // each in-band tracer adds m*dt to curve B at its current age and m, m*a, m*a^2 to its
+  // host cell (used for curve D and the B moments in AccumulateCellMeanAges); each
+  // completed visit adds to curve C. With track_agehist = false nothing below changes.
+  const bool agehist = track_agehist;
+  const Real dt = pmy_pack->pmesh->dt;
+  const int oB = age_nB;
+  const int oC = agehist ? AgeOffC() : 0;
+  if (agehist) {
+    if (track_cellsum.extent_int(0) != nmb || track_cellsum.extent_int(2) != nx3 ||
+        track_cellsum.extent_int(3) != nx2 || track_cellsum.extent_int(4) != nx1) {
+      track_cellsum = DvceArray5D<Real>("track_cellsum", nmb, 4, nx3, nx2, nx1);
+    }
+    Kokkos::deep_copy(track_cellsum, 0.0);
+  }
+  auto acc  = track_age;
+  auto csum = track_cellsum;
+
   par_for("track_events", DevExeSpace(), 0, (np-1),
   KOKKOS_LAMBDA(const int p) {
     // [BND] changed: a tracer that left the domain this step was frozen in the particle
@@ -516,6 +564,11 @@ void Particles::RecordBandEvents() {
           bin = (bin < 0) ? 0 : ((bin >= nbins) ? nbins - 1 : bin);
           Kokkos::atomic_add(&hist(cls, bin), 1.0);
           Kokkos::atomic_add(&hist(ncls + cls, bin), pr(IPM,p));
+          // [AGE] added: curve C for a visit that ended at the domain boundary (same
+          // class cls and duration res as the reshist entry just above)
+          if (agehist) {
+            AddSurvival(acc, oC + cls*nbins, res, pr(IPM,p), lrmin, dlr, nbins);
+          }
           if (raw) {
             int n = Kokkos::atomic_fetch_add(&evn(), 1);
             evb(n,0) = static_cast<Real>(pi(PTAG,p));
@@ -550,6 +603,22 @@ void Particles::RecordBandEvents() {
     if (inband) {
       if (tin < -0.5 && tin > -1.5) {pr(IPTIN,p) = t_end;}   // entered this step
       // PSIDE is left alone: it keeps the side the tracer entered from
+      // [AGE] added: curve B and host-cell sums for curve D. Uses IPTIN AFTER the update
+      // above, so a tracer that entered this step has age 0. Read-only on tracer data.
+      if (agehist) {
+        const Real tnow = pr(IPTIN,p);
+        const Real mp = pr(IPM,p);
+        const int kc = kp - ks, jc = jp - js, ic = ip - is;
+        if (tnow >= 0.0) {
+          const Real a = t_end - tnow;
+          Kokkos::atomic_add(&acc(oB + AgeBin(a, lrmin, dlr, nbins)), mp*dt);
+          Kokkos::atomic_add(&csum(m,0,kc,jc,ic), mp);
+          Kokkos::atomic_add(&csum(m,1,kc,jc,ic), mp*a);
+          Kokkos::atomic_add(&csum(m,2,kc,jc,ic), mp*a*a);
+        } else {       // IPTIN = -2: in band since logging started, entry time unknown
+          Kokkos::atomic_add(&csum(m,3,kc,jc,ic), mp);
+        }
+      }
     } else {
       if (tin >= 0.0) {                    // left this step: this visit is complete
         int entry = pi(PSIDE,p);
@@ -565,6 +634,11 @@ void Particles::RecordBandEvents() {
           bin = (bin < 0) ? 0 : ((bin >= nbins) ? nbins - 1 : bin);  // edges clamp
           Kokkos::atomic_add(&hist(cls, bin), 1.0);
           Kokkos::atomic_add(&hist(ncls + cls, bin), pr(IPM,p));
+          // [AGE] added: curve C for a visit that ended by leaving the band (same class
+          // cls and duration res as the reshist entry just above)
+          if (agehist) {
+            AddSurvival(acc, oC + cls*nbins, res, pr(IPM,p), lrmin, dlr, nbins);
+          }
         }
         if (raw) {
           int n = Kokkos::atomic_fetch_add(&evn(), 1);
@@ -579,6 +653,9 @@ void Particles::RecordBandEvents() {
     }
   });
   track_events_init = true;
+  // [AGE] added: once the per-cell tracer sums are complete, loop over band cells to fill
+  // curve D and the B moments (skipped on the first call, when nothing was accumulated)
+  if (agehist && !first) {AccumulateCellMeanAges(dt);}
 
   // optional raw log: copy only the rows that were filled and append them
   if (raw) {
@@ -659,7 +736,108 @@ void Particles::WriteResidenceHistogram(Real t_end) {
   }
 
   Kokkos::deep_copy(track_hist, 0.0);
+  // [AGE] added: write (and reset) <basename>.agehist.txt at the same times and with the
+  // same interval as this reshist row, so rows of the two files line up one to one
+  if (track_agehist) {
+    WriteAgeHistogram(t_end, t_end - (track_hist_next - track_hist_dt));
+  }
   while (track_hist_next <= t_end) {track_hist_next += track_hist_dt;}
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void Particles::AccumulateCellMeanAges
+//! \brief [AGE] added: new function. Curve D and the B moments. Loops over the active cells whose (end of
+//! step) temperature is in the band -- the same w0 test RecordBandEvents applies to each
+//! tracer's host cell, so every in-band tracer lies in one of these cells. For each:
+//!   abar_c = sum m a / sum m over its known-age tracers,
+//! histogrammed with weight M_c*dt (D_Hc) and tracer mass*dt (D_Hp). Band cells without
+//! any tracer, or with only unknown-age tracers, are NOT dropped: their M_c*dt goes to
+//! D_Mc_empty / D_Mc_unk so the missing fraction can be checked.
+//! Layout of track_age at oD = AgeOffD():
+//!   oD+0 D_Mc  oD+1 D_McA  oD+2 D_Mc_empty  oD+3 D_Mp  oD+4 D_MpA  oD+5 D_MpA2
+//!   oD+6 D_Mc_unk  oD+7.. D_Hc[nb]  oD+7+nb.. D_Hp[nb]
+
+void Particles::AccumulateCellMeanAges(Real dt) {
+  auto &indcs = pmy_pack->pmesh->mb_indcs;
+  const int is = indcs.is, ie = indcs.ie;
+  const int js = indcs.js, je = indcs.je;
+  const int ks = indcs.ks, ke = indcs.ke;
+  const int nmb1 = pmy_pack->nmb_thispack - 1;
+  auto &mbsize = pmy_pack->pmb->mb_size;
+  bool use_hydro = (pmy_pack->phydro != nullptr);
+  auto &w0_ = use_hydro ? pmy_pack->phydro->w0 : pmy_pack->pmhd->w0;
+  const Real gm1 = (use_hydro ? pmy_pack->phydro->peos->eos_data.gamma
+                              : pmy_pack->pmhd->peos->eos_data.gamma) - 1.0;
+  const Real tunit = track_temp_unit;
+  const Real tlo = track_tlo, thi = track_thi;
+  const int nb = track_hist_nbins;
+  const Real lrmin = std::log10(track_hist_rmin);
+  const Real dlr = (std::log10(track_hist_rmax) - lrmin)/static_cast<Real>(nb);
+  const int oD = AgeOffD();
+  auto acc  = track_age;
+  auto csum = track_cellsum;
+
+  par_for("age_cellmean", DevExeSpace(), 0, nmb1, ks, ke, js, je, is, ie,
+  KOKKOS_LAMBDA(int m, int k, int j, int i) {
+    const Real d = w0_(m,IDN,k,j,i);
+    const Real temp = tunit*gm1*w0_(m,IEN,k,j,i)/d;
+    if (!(temp >= tlo && temp < thi)) return;
+    const int kc = k - ks, jc = j - js, ic = i - is;
+    const Real sm  = csum(m,0,kc,jc,ic);
+    const Real sma = csum(m,1,kc,jc,ic);
+    const Real vol = mbsize.d_view(m).dx1*mbsize.d_view(m).dx2*mbsize.d_view(m).dx3;
+    const Real mcdt = d*vol*dt;
+    // B moments (curve B histogram itself is filled per tracer)
+    if (sm > 0.0) {
+      Kokkos::atomic_add(&acc(0), sm*dt);
+      Kokkos::atomic_add(&acc(1), sma*dt);
+      Kokkos::atomic_add(&acc(2), csum(m,2,kc,jc,ic)*dt);
+    }
+    if (csum(m,3,kc,jc,ic) > 0.0) {Kokkos::atomic_add(&acc(3), csum(m,3,kc,jc,ic)*dt);}
+    // D
+    if (sm > 0.0) {
+      const Real ab = sma/sm;
+      const int b = AgeBin(ab, lrmin, dlr, nb);
+      Kokkos::atomic_add(&acc(oD + 0), mcdt);
+      Kokkos::atomic_add(&acc(oD + 1), mcdt*ab);
+      Kokkos::atomic_add(&acc(oD + 3), sm*dt);
+      Kokkos::atomic_add(&acc(oD + 4), sm*dt*ab);
+      Kokkos::atomic_add(&acc(oD + 5), sm*dt*ab*ab);
+      Kokkos::atomic_add(&acc(oD + 7 + b), mcdt);
+      Kokkos::atomic_add(&acc(oD + 7 + nb + b), sm*dt);
+    } else if (csum(m,3,kc,jc,ic) > 0.0) {
+      Kokkos::atomic_add(&acc(oD + 6), mcdt);
+    } else {
+      Kokkos::atomic_add(&acc(oD + 2), mcdt);
+    }
+  });
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void Particles::WriteAgeHistogram
+//! \brief [AGE] added: new function. Sum track_age over ranks, rank 0 appends one line to
+//! <basename>.agehist.txt (column list in its header), then reset. Called from
+//! WriteResidenceHistogram, so rows line up with reshist rows.
+
+void Particles::WriteAgeHistogram(Real t_end, Real interval) {
+  const int nv = AgeSize();
+  auto h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), track_age);
+  std::vector<Real> buf(h.data(), h.data() + nv), gbuf(nv);
+#if MPI_PARALLEL_ENABLED
+  MPI_Reduce(buf.data(), gbuf.data(), nv, MPI_ATHENA_REAL, MPI_SUM, 0, MPI_COMM_WORLD);
+#else
+  gbuf = buf;
+#endif
+  if (track_agefp != nullptr) {
+    std::fprintf(track_agefp, "%.8e %.8e", static_cast<double>(t_end),
+                 static_cast<double>(interval));
+    for (int v=0; v<nv; ++v) {
+      std::fprintf(track_agefp, " %.6e", static_cast<double>(gbuf[v]));
+    }
+    std::fprintf(track_agefp, "\n");
+    std::fflush(track_agefp);
+  }
+  Kokkos::deep_copy(track_age, 0.0);
 }
 
 //----------------------------------------------------------------------------------------
