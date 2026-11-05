@@ -43,9 +43,17 @@ void Particles::AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> t
   switch (particle_type) {
     case ParticleType::cosmic_ray:
       {
+        // [RST] added: on a restart, read the particle restart file first
+        TaskID first = none;
+        if (rst_pending) {
+          id.rstread = tl["before_timeintegrator"]->AddTask(&Particles::ReadRestartTask,
+                                                            this, none);
+          first = id.rstread;
+        }
         // particle integration done in "before_timeintegrator" task list
+        // [RST] changed: push depends on "first". was: AddTask(&Particles::Push, this, none)
         id.push   = tl["before_timeintegrator"]->AddTask(&Particles::Push,
-                                                         this, none);
+                                                         this, first);
         id.newgid = tl["before_timeintegrator"]->AddTask(&Particles::NewGID,
                                                          this, id.push);
         id.count  = tl["before_timeintegrator"]->AddTask(&Particles::SendCnt,
@@ -65,9 +73,19 @@ void Particles::AssembleTasks(std::map<std::string, std::shared_ptr<TaskList>> t
 
     case ParticleType::lagrangian_tracer:
       {
+        // [RST] added: on a restart, read the particle restart file before the first push
+        // (the tracers are then at their positions at the restart time, and the first
+        // push moves them with the fluxes of the first step after the restart)
+        TaskID first = none;
+        if (rst_pending) {
+          id.rstread = tl["after_timeintegrator"]->AddTask(&Particles::ReadRestartTask,
+                                                           this, none);
+          first = id.rstread;
+        }
         // particle integration done in "after_timeintegrator" task list
+        // [RST] changed: push depends on "first". was: AddTask(&Particles::Push, this, none)
         id.push   = tl["after_timeintegrator"]->AddTask(&Particles::Push,
-                                                        this, none);
+                                                        this, first);
         id.newgid = tl["after_timeintegrator"]->AddTask(&Particles::NewGID,
                                                         this, id.push);
         id.count  = tl["after_timeintegrator"]->AddTask(&Particles::SendCnt,

@@ -11,6 +11,11 @@
 #include <string>
 #include <algorithm>
 #include <limits>
+#include <cstdint>      // [RST] added
+#include <cstdio>       // [RST] added
+#include <cstring>      // [RST] added: memcpy
+#include <vector>       // [RST] added
+#include <sys/types.h>  // [RST] added: off_t for fseeko
 
 #include "athena.hpp"
 #include "globals.hpp"
@@ -21,6 +26,9 @@
 #include "bvals/bvals.hpp"
 #include "units/units.hpp"   // [TRACK] temperature unit for the history file
 #include "particles.hpp"
+#if MPI_PARALLEL_ENABLED
+#include <mpi.h>        // [RST] added
+#endif
 
 namespace particles {
 //----------------------------------------------------------------------------------------
@@ -34,6 +42,47 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
               << "Particle module only works in 2D/3D" <<std::endl;
     std::exit(EXIT_FAILURE);
   }
+
+  // [RST] added: a restart is recognised by ncycle > 0, which Mesh::BuildTreeFromRestart()
+  // has already read from the restart file when this constructor runs (a fresh run has
+  // ncycle = 0). The tracers are read later by ReadRestartTask, once every other object
+  // exists; here we only read the file name and keep the diagnostic files from being
+  // truncated.
+  rst_is_restart = (pmy_pack->pmesh->ncycle > 0);
+  rst_pin = pin;
+  // The restart parameters are registered in every run, so that they are stored in the
+  // .rst files and can be set on the command line of a later restart (AthenaK only
+  // accepts command-line values for parameters that already exist). For .rst files
+  // written before this change, give them in a small extra input file: -r ... -i extra.
+  rst_file = pin->GetOrAddString("particles","restart_file","");
+  pin->GetOrAddReal("particles","restart_mass",0.0);
+  pin->GetOrAddBoolean("particles","restart_allow_incomplete",false);
+  pin->GetOrAddBoolean("particles","restart_allow_mismatch",false);
+  if (rst_is_restart) {
+    if (rst_file.empty()) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "[RST] This is a restart (ncycle = "
+                << pmy_pack->pmesh->ncycle << ") but <particles>/restart_file is not set."
+                << std::endl << "Add the particle restart file written at the same time "
+                << "as the .rst file, e.g." << std::endl
+                << "  -r rst/clumps.00005.rst particles/restart_file="
+                << "prst/clumps.00005.prtclrst" << std::endl
+                << "or, if that says the parameter is not found (.rst written before "
+                << "this change), in an extra input file:" << std::endl
+                << "  -r rst/clumps.00005.rst -i restart_extra.athinput   with" << std::endl
+                << "  <particles>" << std::endl
+                << "  restart_file = prst/clumps.00005.prtclrst" << std::endl
+                << "(particles/restart_file=none keeps the tracers the problem generator "
+                << "sets up; their residence data are then meaningless)" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    rst_pending = (rst_file.compare("none") != 0);
+    if (!rst_pending && global_variable::my_rank == 0) {
+      std::cout << "[RST] WARNING: particles/restart_file = none, tracers are NOT read "
+                << "from a particle restart file" << std::endl;
+    }
+  }
+  // was: no restart handling here
 
   // read random seed for particle random number generation
   random_seed = pin->GetOrAddInteger("particles","random_seed",-1 - pmy_pack->gids);
@@ -186,18 +235,24 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     char rnum[16];
     std::snprintf(rnum, sizeof(rnum), "%05d", global_variable::my_rank);
     std::string fname = pin->GetString("job","basename") + ".events." + rnum + ".txt";
-    track_evfp = std::fopen(fname.c_str(),"w");
+    // [RST] changed: append on a restart. was: std::fopen(fname.c_str(),"w")
+    track_evfp = std::fopen(fname.c_str(), rst_is_restart ? "a" : "w");
     if (track_evfp == nullptr) {
       std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                 << std::endl << "Could not open " << fname << std::endl;
       std::exit(EXIT_FAILURE);
     }
+    if (rst_is_restart) {   // [RST] added: marker instead of a second header
+      std::fprintf(track_evfp, "# [RST] restart at t = %.10e cycle %d\n",
+                   static_cast<double>(pmy_pack->pmesh->time), pmy_pack->pmesh->ncycle);
+    } else {
     std::fprintf(track_evfp, "# band %g <= T < %g K\n",
                  static_cast<double>(track_tlo), static_cast<double>(track_thi));
     std::fprintf(track_evfp, "# columns: tag t_in t_out exit_side\n");
     std::fprintf(track_evfp, "# t_in = end of first step in band, t_out = end of first "
                  "step out of band; exit_side +1 = hot, -1 = cold, "
                  "2 = left the domain\n");   // [BND] was: "... -1 = cold\n"
+    }   // [RST] added
   }
   if (track_events) {
     track_evcount = Kokkos::View<int, DevMemSpace>("track_evcount");
@@ -205,12 +260,21 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
     track_hist = DvceArray2D<Real>("track_hist", 2*track_ncls, track_hist_nbins);
     if (global_variable::my_rank == 0) {
       std::string fname = pin->GetString("job","basename") + ".reshist.txt";
-      track_histfp = std::fopen(fname.c_str(),"w");
+      // [RST] changed: append on a restart, so the rows written before the restart are
+      // kept. Rows after the restart time are written again; the analysis scripts keep
+      // the latest row for each time. was: std::fopen(fname.c_str(),"w")
+      track_histfp = std::fopen(fname.c_str(), rst_is_restart ? "a" : "w");
       if (track_histfp == nullptr) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                   << std::endl << "Could not open " << fname << std::endl;
         std::exit(EXIT_FAILURE);
       }
+      if (rst_is_restart) {   // [RST] added: marker instead of a second header
+        std::fprintf(track_histfp, "# [RST] restart at t = %.10e cycle %d: earlier rows "
+                     "with time > this are superseded\n",
+                     static_cast<double>(pmy_pack->pmesh->time), pmy_pack->pmesh->ncycle);
+        std::fflush(track_histfp);
+      } else {
       std::fprintf(track_histfp, "# running histogram of residence times in the band "
                    "%g <= T < %g K\n", static_cast<double>(track_tlo),
                    static_cast<double>(track_thi));
@@ -237,12 +301,15 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
       std::fprintf(track_histfp, "# counts/mass are for visits that ENDED in this "
                    "interval; m_band, n_band = tracer mass/number in band at time\n");
       std::fflush(track_histfp);
+      }   // [RST] added
     }
   }
   if (track_on) {
     if (global_variable::my_rank == 0) {
       std::string fname = pin->GetString("job","basename") + ".track.txt";
-      track_fp = std::fopen(fname.c_str(),"w");
+      // [RST] changed: append on a restart (the tracked tracers are chosen again after
+      // the restart, under a new header). was: std::fopen(fname.c_str(),"w")
+      track_fp = std::fopen(fname.c_str(), rst_is_restart ? "a" : "w");
       if (track_fp == nullptr) {
         std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
                   << std::endl << "Could not open " << fname << std::endl;
@@ -355,6 +422,304 @@ void Particles::CreateParticleTags(ParameterInput *pin) {
               << std::endl;
     std::exit(EXIT_FAILURE);
   }
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn TaskStatus Particles::ReadRestartTask
+//! \brief [RST] added. First task of the particle task list on a restart: reads the
+//! tracers once, before the first push, then does nothing on later steps.
+
+TaskStatus Particles::ReadRestartTask(Driver *pdriver, int stage) {
+  if (rst_pending) {
+    ReadParticleRestart();
+    rst_pending = false;
+  }
+  return TaskStatus::complete;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void Particles::ReadParticleRestart
+//! \brief [RST] added. Replace the particles of this rank with those in rst_file that sit
+//! in a MeshBlock of this rank (selected by their stored MeshBlock gid, so the number of
+//! ranks may differ from the run that wrote the file; the mesh must be the same).
+//!
+//! Two file formats (see res_prtcl.cpp):
+//!  magic 43 (new writer): every prtcl_rdata and prtcl_idata column, active tracers only,
+//!    plus the cycle and time of the output. Restores the tracers exactly, including mass,
+//!    band entry time (IPTIN) and entry side (PSIDE), so visits in progress continue.
+//!    The cycle must equal the restart cycle (catches a .prtclrst from the wrong time).
+//!  magic 42 (old writer): gid, tag, plastmove, x, y, z only. Positions and tags are
+//!    restored; every tracer gets mass <particles>/restart_mass (default: inject_mass,
+//!    i.e. equal-mass tracers); band state is unknown, so visits in progress at the
+//!    restart are not logged. The time cannot be checked. A file written after the
+//!    tracer arrays grew may be incomplete (the old writer used the particle count from
+//!    the start of the run): this is detected from the file size.
+
+void Particles::ReadParticleRestart() {
+  Mesh *pm = pmy_pack->pmesh;
+  const int myrank = global_variable::my_rank;
+  auto fatal = [&](const std::string &msg) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " [RST] rank " << myrank << ": "
+              << msg << std::endl;
+    std::exit(EXIT_FAILURE);
+  };
+  bool allow_incomplete = rst_pin->GetOrAddBoolean("particles","restart_allow_incomplete",
+                                                   false);
+  bool allow_mismatch = rst_pin->GetOrAddBoolean("particles","restart_allow_mismatch",
+                                                 false);
+
+  // 1. header and file size (every rank reads the file itself; it is read-only)
+  std::FILE *fp = std::fopen(rst_file.c_str(), "rb");
+  if (fp == nullptr) {fatal("could not open particles/restart_file = " + rst_file);}
+  if (fseeko(fp, 0, SEEK_END) != 0) {fatal("seek failed on " + rst_file);}
+  const int64_t fsize = static_cast<int64_t>(ftello(fp));
+  auto read_at = [&](int64_t off, void *buf, std::size_t nbytes) {
+    if (fseeko(fp, static_cast<off_t>(off), SEEK_SET) != 0 ||
+        std::fread(buf, 1, nbytes, fp) != nbytes) {
+      fatal("read failed in " + rst_file + " (file truncated?)");
+    }
+  };
+  int64_t h[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  if (fsize < 16) {fatal(rst_file + " is too small to be a particle restart file");}
+  read_at(0, h, 2*sizeof(int64_t));
+  const int64_t magic = h[0];
+  const int64_t ntot = h[1];
+  int64_t hdr_bytes = 0, ncols = 0;
+  int64_t f_ncycle = -1;
+  double f_time = 0.0;
+  int nr_f = 0, ni_f = 0;
+  // destination of each file column: kind 0 = prtcl_rdata, 1 = prtcl_idata, -1 = drop
+  std::vector<int> dkind, didx;
+  int col_gid = -1, col_lastmove = -1;
+  if (magic == 42) {
+    hdr_bytes = 16;
+    ncols = 6;
+    dkind = {1, 1, 1, 0, 0, 0};
+    didx  = {PGID, PTAG, PLASTMOVE, IPX, IPY, IPZ};
+    col_gid = 0;
+    col_lastmove = 2;
+  } else if (magic == 43) {
+    if (fsize < 64) {fatal(rst_file + " header is truncated");}
+    read_at(0, h, 8*sizeof(int64_t));
+    hdr_bytes = 64;
+    nr_f = static_cast<int>(h[2]);
+    ni_f = static_cast<int>(h[3]);
+    f_ncycle = h[4];
+    std::memcpy(&f_time, &h[6], sizeof(double));
+    ncols = nr_f + ni_f;
+    for (int c=0; c<nr_f; ++c) {dkind.push_back(c < nrdata ? 0 : -1); didx.push_back(c);}
+    for (int c=0; c<ni_f; ++c) {
+      dkind.push_back(c < nidata ? 1 : -1);
+      didx.push_back(c);
+    }
+    col_gid = nr_f + PGID;
+    col_lastmove = nr_f + PLASTMOVE;
+    if ((nr_f != nrdata || ni_f != nidata) && myrank == 0) {
+      std::cout << "[RST] WARNING: file has " << nr_f << " real / " << ni_f
+                << " integer fields per tracer, this run has " << nrdata << " / " << nidata
+                << ". Common fields are copied, extra file fields dropped, missing ones set"
+                << " to 0." << std::endl;
+    }
+    if (f_ncycle != pm->ncycle) {
+      std::string msg = "particle restart file is from cycle " + std::to_string(f_ncycle) +
+          " (t = " + std::to_string(f_time) + ") but the mesh restart is at cycle " +
+          std::to_string(pm->ncycle) + " (t = " + std::to_string(pm->time) + "). Use the "
+          ".prtclrst written together with the .rst file.";
+      if (!allow_mismatch) {fatal(msg + " (particles/restart_allow_mismatch=true to "
+                                  "override)");}
+      if (myrank == 0) {std::cout << "[RST] WARNING: " << msg << std::endl;}
+    }
+  } else {
+    fatal(rst_file + " has magic number " + std::to_string(magic) +
+          " (expected 42 or 43): not a particle restart file");
+  }
+  if (ntot < 0) {fatal("negative particle count in " + rst_file);}
+
+  // size check. The old writer advanced each column by the particle count from the start
+  // of the run; once injection had grown the arrays, each column overflowed into the next
+  // and the next column then overwrote the overflow. The first ntot entries of every
+  // column are still correct, the tracers beyond them are lost, and the file is longer
+  // than the header says by exactly the number of lost tracers.
+  const int64_t expected = hdr_bytes + ncols*ntot*static_cast<int64_t>(sizeof(double));
+  if (fsize != expected) {
+    int64_t extra = (fsize - expected)/static_cast<int64_t>(sizeof(double));
+    std::string msg;
+    if (fsize > expected && magic == 42) {
+      msg = rst_file + " is INCOMPLETE: about " + std::to_string(extra) + " tracers (the "
+            "end of the rank order) were overwritten when it was written, because the old "
+            "writer used a stale particle count. Restarting from it loses them.";
+    } else {
+      msg = rst_file + " has size " + std::to_string(fsize) + " bytes, expected " +
+            std::to_string(expected) + " from its header";
+    }
+    if (fsize < expected || !allow_incomplete) {
+      fatal(msg + (fsize > expected ? " (particles/restart_allow_incomplete=true to "
+                                      "restart anyway)" : ""));
+    }
+    if (myrank == 0) {std::cout << "[RST] WARNING: " << msg << std::endl;}
+  }
+  if (magic == 42 && myrank == 0) {
+    std::cout << "[RST] WARNING: old-format particle restart file (magic 42): its time "
+              << "cannot be checked, so make sure it was written at the same time as the "
+              << ".rst file (same dt in both output blocks). Masses are set to "
+              << "restart_mass, and visits in progress at the restart are not logged."
+              << std::endl;
+  }
+
+  // 2. select the tracers that belong to this rank: active, MeshBlock gid on this rank
+  const int gid0 = pmy_pack->gids;
+  const int nmb = pmy_pack->nmb_thispack;
+  const int64_t chunk = 1 << 20;
+  std::vector<double> bufg(chunk), bufl(chunk);
+  std::vector<int64_t> sel;
+  int64_t nactive_file = 0;
+  auto col_off = [&](int c) {
+    return hdr_bytes + static_cast<int64_t>(c)*ntot*static_cast<int64_t>(sizeof(double));
+  };
+  for (int64_t s=0; s<ntot; s+=chunk) {
+    const int64_t n = std::min(chunk, ntot - s);
+    read_at(col_off(col_gid) + s*8, bufg.data(), n*sizeof(double));
+    read_at(col_off(col_lastmove) + s*8, bufl.data(), n*sizeof(double));
+    for (int64_t q=0; q<n; ++q) {
+      if (bufl[q] < 0.0) continue;         // frozen slot (old format): not a tracer
+      ++nactive_file;
+      const int g = static_cast<int>(std::llround(bufg[q]));
+      if (g >= gid0 && g < gid0 + nmb) {sel.push_back(s + q);}
+    }
+  }
+  const int nsel = static_cast<int>(sel.size());
+
+  // 3. fill the arrays. Only the index range [sel.front(), sel.back()] of each column is
+  //    read; with the same rank layout as the writing run this is this rank's own block.
+  ReallocateParticles(nsel);               // zero-filled
+  auto h_r = Kokkos::create_mirror_view(prtcl_rdata);
+  auto h_i = Kokkos::create_mirror_view(prtcl_idata);
+  Kokkos::deep_copy(h_r, 0.0);
+  Kokkos::deep_copy(h_i, 0);
+  if (nsel > 0) {
+    const int64_t i0 = sel.front(), i1 = sel.back() + 1;
+    for (int c=0; c<ncols; ++c) {
+      if (dkind[c] < 0) continue;
+      int k = 0;
+      for (int64_t s=i0; s<i1; s+=chunk) {
+        const int64_t n = std::min(chunk, i1 - s);
+        read_at(col_off(c) + s*8, bufg.data(), n*sizeof(double));
+        while (k < nsel && sel[k] < s + n) {
+          const double v = bufg[sel[k] - s];
+          if (dkind[c] == 0) {
+            h_r(didx[c], k) = static_cast<Real>(v);
+          } else {
+            h_i(didx[c], k) = static_cast<int>(std::llround(v));
+          }
+          ++k;
+        }
+      }
+    }
+  }
+  std::fclose(fp);
+
+  // old format: fields that were not saved
+  if (magic == 42) {
+    // restart_mass if given (> 0), otherwise inject_mass (the equal tracer mass)
+    Real mass = rst_pin->GetOrAddReal("particles","restart_mass",0.0);
+    if (mass <= 0.0) {mass = inject_mass;}
+    if (mass <= 0.0 && particle_type == ParticleType::lagrangian_tracer) {
+      fatal("old-format file has no tracer masses, and neither particles/restart_mass "
+            "nor particles/inject_mass is > 0; set particles/restart_mass to the tracer "
+            "mass");
+    }
+    if (myrank == 0) {
+      std::printf("[RST] old format: every tracer gets mass %.10e\n",
+                  static_cast<double>(mass));
+    }
+    auto &mblev = pmy_pack->pmb->mb_lev;
+    for (int p=0; p<nsel; ++p) {
+      if (nrdata > IPM) {h_r(IPM,p) = mass;}
+      h_i(PLASTLEVEL,p) = mblev.h_view(h_i(PGID,p) - gid0);
+    }
+  }
+
+  // 4. checks: every tracer inside its MeshBlock, no duplicated tag on this rank
+  {
+    auto &mbs = pmy_pack->pmb->mb_size;
+    int nbad = 0;
+    for (int p=0; p<nsel; ++p) {
+      const int m = h_i(PGID,p) - gid0;
+      const auto &b = mbs.h_view(m);
+      const Real tol = 1.0e-8*b.dx1;
+      bool ok = (h_r(IPX,p) >= b.x1min - tol && h_r(IPX,p) <= b.x1max + tol);
+      if (pm->multi_d) {ok = ok && (h_r(IPY,p) >= b.x2min - tol &&
+                                    h_r(IPY,p) <= b.x2max + tol);}
+      if (pm->three_d) {ok = ok && (h_r(IPZ,p) >= b.x3min - tol &&
+                                    h_r(IPZ,p) <= b.x3max + tol);}
+      if (!ok) {++nbad;}
+    }
+    if (nbad > 0) {
+      fatal(std::to_string(nbad) + " tracers lie outside the MeshBlock their gid points "
+            "to: the mesh (size, MeshBlock size or refinement) differs from the run that "
+            "wrote " + rst_file);
+    }
+    std::vector<int> tags(nsel);
+    for (int p=0; p<nsel; ++p) {tags[p] = h_i(PTAG,p);}
+    std::sort(tags.begin(), tags.end());
+    if (std::adjacent_find(tags.begin(), tags.end()) != tags.end()) {
+      fatal("duplicated tracer tags in " + rst_file);
+    }
+  }
+  Kokkos::deep_copy(prtcl_rdata, h_r);
+  Kokkos::deep_copy(prtcl_idata, h_i);
+
+  // 5. band-tracking state: continue the visits in progress only if the file holds them
+  if (track_events) {
+    track_events_init = (magic == 43 && nr_f > IPTIN && ni_f > PSIDE);
+  }
+
+  // 6. particle counts kept by the Mesh (used by the outputs)
+  pm->nprtcl_thisrank = nsel;
+  pm->nprtcl_eachrank[myrank] = nsel;
+#if MPI_PARALLEL_ENABLED
+  MPI_Allgather(&nsel, 1, MPI_INT, pm->nprtcl_eachrank, 1, MPI_INT, MPI_COMM_WORLD);
+#endif
+  int64_t nloaded = 0;
+  for (int n=0; n<global_variable::nranks; ++n) {nloaded += pm->nprtcl_eachrank[n];}
+  pm->nprtcl_total = static_cast<int>(nloaded);
+  if (nloaded != nactive_file) {
+    fatal(std::to_string(nactive_file - nloaded) + " tracers in " + rst_file + " belong "
+          "to MeshBlocks that are not on any rank: the mesh differs from the writing run");
+  }
+
+  // 7. summary with column sums, to compare with the line the writer printed
+  const int nsum = nrdata + nidata + 1;
+  std::vector<double> lsum(nsum, 0.0), gsum(nsum, 0.0);
+  for (int p=0; p<nsel; ++p) {
+    for (int c=0; c<nrdata; ++c) {lsum[c] += static_cast<double>(h_r(c,p));}
+    for (int c=0; c<nidata; ++c) {lsum[nrdata + c] += static_cast<double>(h_i(c,p));}
+  }
+  lsum[nsum-1] = static_cast<double>(nsel);
+#if MPI_PARALLEL_ENABLED
+  MPI_Reduce(lsum.data(), gsum.data(), nsum, MPI_DOUBLE, MPI_SUM, 0, MPI_COMM_WORLD);
+#else
+  gsum = lsum;
+#endif
+  if (myrank == 0) {
+    std::printf("[RST] read %.0f tracers from %s (format %d", gsum[nsum-1],
+                rst_file.c_str(), static_cast<int>(magic));
+    if (magic == 43) {
+      std::printf(", written at cycle %lld t = %.10e",
+                  static_cast<long long>(f_ncycle), f_time);
+    }
+    std::printf(")\n[RST]   column sums: real");
+    for (int c=0; c<nrdata; ++c) {std::printf(" %.10e", gsum[c]);}
+    std::printf("  int");
+    for (int c=0; c<nidata; ++c) {std::printf(" %.0f", gsum[nrdata + c]);}
+    std::printf("\n[RST]   band visits in progress %s\n",
+                !track_events ? "(track_events off)" :
+                (track_events_init ? "CONTINUE" : "are NOT logged (state not in file)"));
+    std::fflush(stdout);
+  }
+
+  // the next .rst file must not point at this .prtclrst again
+  rst_pin->SetString("particles","restart_file","");
 }
 
 } // namespace particles

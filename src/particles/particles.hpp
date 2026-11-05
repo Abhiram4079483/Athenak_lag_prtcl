@@ -45,6 +45,7 @@ struct ParticlesTaskIDs {
   TaskID mradj;
   TaskID track;   // [TRACK] per-timestep history of selected tracers
   TaskID inject;  // [INJECT] add equal-mass tracers where mass flows in through a boundary
+  TaskID rstread; // [RST] added: read the particle restart file before the first push
 };
 
 namespace particles {
@@ -143,6 +144,17 @@ class Particles {
   Real inject_mface[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};  // mass injected per face
   Real inject_ntot = 0.0;             // tracers injected since the last diagnostic line
   Real inject_tlast = -1.0;           // time of the last diagnostic line
+
+  // [RST] added: particle restart. On a restart (Mesh ncycle > 0 when the Particles object
+  // is built) the tracers are read from <particles>/restart_file by a task that runs once,
+  // before the first push. was: nothing read the .prtclrst files back, so a restarted run
+  // continued with the ppc*ncells zero-filled particles the constructor allocates.
+  bool rst_is_restart = false;        // this run started from a restart file
+  bool rst_pending = false;           // restart file not read yet
+  std::string rst_file;               // <particles>/restart_file
+  ParameterInput *rst_pin = nullptr;  // to clear restart_file once it has been read
+  void ReadParticleRestart();
+  TaskStatus ReadRestartTask(Driver *pdriver, int stage);
 
   // functions...
   void ReallocateParticles(int new_nprtcl_thispack);
