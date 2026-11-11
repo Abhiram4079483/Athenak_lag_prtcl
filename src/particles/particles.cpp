@@ -16,6 +16,7 @@
 #include <cstring>      // [RST] added: memcpy
 #include <vector>       // [RST] added
 #include <sys/types.h>  // [RST] added: off_t for fseeko
+#include <sstream>      // [TRACK] added: parse particles/track_windows
 
 #include "athena.hpp"
 #include "globals.hpp"
@@ -213,6 +214,78 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   track_hist_rmin  = pin->GetOrAddReal("particles","track_hist_rmin",1.0e-5);
   track_hist_rmax  = pin->GetOrAddReal("particles","track_hist_rmax",10.0);
   track_hist_dt    = pin->GetOrAddReal("particles","track_hist_dt",0.05);
+  // [TRACK] added: clump selection mode, selection time, extra T limit (see particles.hpp)
+  {
+    std::string smode = pin->GetOrAddString("particles","track_sel_mode","plane");
+    if (smode.compare("plane") == 0) {
+      track_sel_mode = 0;
+    } else if (smode.compare("scalar") == 0) {
+      track_sel_mode = 1;
+    } else if (smode.compare("near_cold") == 0) {   // [TRACK] added: near_cold mode
+      track_sel_mode = 2;
+    } else {
+      // [TRACK] changed: lists near_cold too
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "particles/track_sel_mode must be 'plane', 'scalar' or "
+                << "'near_cold', got '" << smode << "'" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+  }
+  // [TRACK] added: near_cold mode parameters. The search uses the ghost zones of w0, so
+  // the radius cannot exceed nghost.
+  track_sel_tcold = pin->GetOrAddReal("particles","track_sel_tcold",3.0e4);
+  track_sel_ncell = pin->GetOrAddInteger("particles","track_sel_ncell",3);
+  if (track_sel_mode == 2 &&
+      (track_sel_ncell < 1 || track_sel_ncell > pmy_pack->pmesh->mb_indcs.ng)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "particles/track_sel_ncell must be between 1 and nghost = "
+              << pmy_pack->pmesh->mb_indcs.ng << ", got " << track_sel_ncell << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  track_sel_scalar = pin->GetOrAddInteger("particles","track_sel_scalar",0);
+  track_sel_smin   = pin->GetOrAddReal("particles","track_sel_smin",0.0);
+  track_sel_smax   = pin->GetOrAddReal("particles","track_sel_smax",1.0);
+  track_sel_tmax   = pin->GetOrAddReal("particles","track_sel_tmax",1.0e300);
+  track_sel_time   = pin->GetOrAddReal("particles","track_sel_time",0.0);
+  // [TRACK] added: tracking windows, comma-separated start times (see particles.hpp)
+  {
+    std::string wins = pin->GetOrAddString("particles","track_windows","");
+    track_win_len = pin->GetOrAddReal("particles","track_win_len",5.0);
+    std::stringstream ss(wins);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+      if (item.find_first_not_of(" \t") == std::string::npos) continue;
+      track_win_t0.push_back(static_cast<Real>(std::stod(item)));
+    }
+    std::sort(track_win_t0.begin(), track_win_t0.end());
+    if (!track_win_t0.empty() && track_win_len <= 0.0) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "particles/track_win_len must be > 0" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+  }
+  // [HYST] added: flicker-free visit rules (see particles.hpp)
+  track_hyst      = pin->GetOrAddBoolean("particles","track_hyst",false);
+  track_hyst_tmin = pin->GetOrAddReal("particles","track_hyst_tmin",0.0);
+  // separate margins below tlo and above thi: the upper widened edge must stay below the
+  // ambient hot-gas temperature (see particles.hpp)
+  track_hyst_dex_lo = pin->GetOrAddReal("particles","track_hyst_dex_lo",0.0);
+  track_hyst_dex_hi = pin->GetOrAddReal("particles","track_hyst_dex_hi",0.0);
+  if (track_hyst && (!track_events || track_hyst_tmin <= 0.0 || track_hyst_dex_lo <= 0.0 ||
+                     track_hyst_dex_hi <= 0.0)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+              << std::endl << "particles/track_hyst needs track_events = true, "
+              << "track_hyst_tmin > 0 (code time), track_hyst_dex_lo > 0 and "
+              << "track_hyst_dex_hi > 0 (dex in T)" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  if (track_hyst && global_variable::my_rank == 0) {
+    std::cout << "[HYST] margin rule: a visit ends only outside "
+              << track_tlo*std::pow(10.0, -track_hyst_dex_lo) << " <= T < "
+              << track_thi*std::pow(10.0, track_hyst_dex_hi)
+              << " K (check that the upper edge is below the ambient hot-gas T)"
+              << std::endl;
+  }
   track_temp_unit = 1.0;
   if (track_on || track_events) {
     if (particle_type != ParticleType::lagrangian_tracer || track_n < 1 ||
@@ -311,6 +384,88 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
   // reshist) and writes its header with the column numbers. Needs track_events = true,
   // because it reuses the band state IPTIN / PSIDE that RecordBandEvents maintains.
   track_agehist = pin->GetOrAddBoolean("particles","track_agehist",false);
+  // [HYST] added: whole block. Allocates the two extra visit histograms and opens
+  // <basename>.reshist_tmin.txt, .reshist_margin.txt and .littles.txt on rank 0 ("w" on a
+  // new run, "a" + restart marker on a restart, as for reshist).
+  if (track_hyst) {
+    track_hist_tmin = DvceArray2D<Real>("track_hist_tmin", 2*track_ncls, track_hist_nbins);
+    track_hist_marg = DvceArray2D<Real>("track_hist_marg", 2*track_ncls, track_hist_nbins);
+    Kokkos::deep_copy(track_hist_tmin, 0.0);
+    Kokkos::deep_copy(track_hist_marg, 0.0);
+    if (global_variable::my_rank == 0) {
+      const std::string base = pin->GetString("job","basename");
+      const Real l0 = std::log10(track_hist_rmin), l1 = std::log10(track_hist_rmax);
+      char rule[2][256];
+      std::snprintf(rule[0], sizeof(rule[0]), "t_min rule: an exit ends the visit only if "
+                    "the tracer stays out for >= t_min = %g (code time)",
+                    static_cast<double>(track_hyst_tmin));
+      std::snprintf(rule[1], sizeof(rule[1]), "margin rule: a visit ends only when T leaves "
+                    "%g <= T < %g K (margins %g dex below, %g dex above)",
+                    static_cast<double>(track_tlo*std::pow(10.0, -track_hyst_dex_lo)),
+                    static_cast<double>(track_thi*std::pow(10.0, track_hyst_dex_hi)),
+                    static_cast<double>(track_hyst_dex_lo),
+                    static_cast<double>(track_hyst_dex_hi));
+      std::FILE **fps[2] = {&track_tminfp, &track_margfp};
+      const char *suffix[2] = {".reshist_tmin.txt", ".reshist_margin.txt"};
+      for (int d=0; d<2; ++d) {
+        std::string fname = base + suffix[d];
+        *fps[d] = std::fopen(fname.c_str(), rst_is_restart ? "a" : "w");
+        if (*fps[d] == nullptr) {
+          std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                    << std::endl << "Could not open " << fname << std::endl;
+          std::exit(EXIT_FAILURE);
+        }
+        std::FILE *f = *fps[d];
+        if (rst_is_restart) {
+          std::fprintf(f, "# [RST] restart at t = %.10e cycle %d: earlier rows with time "
+                       "> this are superseded\n",
+                       static_cast<double>(pmy_pack->pmesh->time), pmy_pack->pmesh->ncycle);
+        } else {
+          std::fprintf(f, "# running histogram of residence times in the band %g <= T < %g "
+                       "K, %s\n", static_cast<double>(track_tlo),
+                       static_cast<double>(track_thi), rule[d]);
+          std::fprintf(f, "# nbins %d  log10 edges (code time):", track_hist_nbins);
+          for (int b=0; b<=track_hist_nbins; ++b) {
+            std::fprintf(f, " %.6f",
+                         static_cast<double>(l0 + (l1 - l0)*b/track_hist_nbins));
+          }
+          std::fprintf(f, "\n# nclasses %d : hot->hot hot->cold hot->bnd cold->hot "
+                       "cold->cold cold->bnd bnd->hot bnd->cold bnd->bnd\n", track_ncls);
+          std::fprintf(f, "# (entry side -> exit side; bnd entry = injected in band, bnd "
+                       "exit = left the domain while the visit was open)\n");
+          std::fprintf(f, "# columns: time interval m_open n_open, then "
+                       "counts[class][bin] (%d*nbins), then mass[class][bin] (%d*nbins)\n",
+                       track_ncls, track_ncls);
+          std::fprintf(f, "# counts/mass are for visits that ENDED (were confirmed) in this "
+                       "interval; m_open, n_open = tracer mass/number in an open visit at "
+                       "time\n");
+        }
+        std::fflush(f);
+      }
+      std::string fname = base + ".littles.txt";
+      track_litfp = std::fopen(fname.c_str(), rst_is_restart ? "a" : "w");
+      if (track_litfp == nullptr) {
+        std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                  << std::endl << "Could not open " << fname << std::endl;
+        std::exit(EXIT_FAILURE);
+      }
+      if (rst_is_restart) {
+        std::fprintf(track_litfp, "# [RST] restart at t = %.10e cycle %d: earlier rows "
+                     "with time > this are superseded\n",
+                     static_cast<double>(pmy_pack->pmesh->time), pmy_pack->pmesh->ncycle);
+      } else {
+        std::fprintf(track_litfp, "# tlo=%g thi=%g tmin=%g dex_lo=%g dex_hi=%g\n",
+                     static_cast<double>(track_tlo), static_cast<double>(track_thi),
+                     static_cast<double>(track_hyst_tmin),
+                     static_cast<double>(track_hyst_dex_lo),
+                     static_cast<double>(track_hyst_dex_hi));
+        std::fprintf(track_litfp, "# columns: t interval  int(mass in open visit)dt for "
+                     "raw, tmin, margin  (accumulated every step, same rows as reshist)\n");
+      }
+      std::fflush(track_litfp);
+    }
+  }
+
   if (track_agehist && !track_events) {
     std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
               << std::endl << "particles/track_agehist needs track_events = true"
@@ -412,6 +567,8 @@ Particles::Particles(MeshBlockPack *ppack, ParameterInput *pin) :
         if (track_events) {nrdata = 8;}  // [TRACK] slot IPTIN = band entry time
         nidata = 4;  // gid, ptag, lastmove, lastlevel (rseed computed on-the-fly)
         if (track_events) {nidata = 5;}  // [TRACK] slot PSIDE = last side outside band
+        // [HYST] added: slots IPTIN_T, IPTEX_T, IPTIN_M and PSIDE_T, PXSIDE_T, PSIDE_M
+        if (track_hyst) {nrdata = 11; nidata = 8;}
         // gid, ptag, lastmove, lastlevel
         // lastmove:
         //  if >= 0 => save parity of current zone stored as (i_isodd,j_isodd,k_isodd) * 8
@@ -442,6 +599,10 @@ Particles::~Particles() {
   if (track_histfp != nullptr) {std::fclose(track_histfp);}   // [TRACK]
   // [AGE] added: close <basename>.agehist.txt (opened when particles/track_agehist = true)
   if (track_agefp != nullptr) {std::fclose(track_agefp);}
+  // [HYST] added: close the t_min / margin histogram files and the Little's-law file
+  if (track_tminfp != nullptr) {std::fclose(track_tminfp);}
+  if (track_margfp != nullptr) {std::fclose(track_margfp);}
+  if (track_litfp != nullptr) {std::fclose(track_litfp);}
 }
 
 //----------------------------------------------------------------------------------------
@@ -772,6 +933,12 @@ void Particles::ReadParticleRestart() {
   // 5. band-tracking state: continue the visits in progress only if the file holds them
   if (track_events) {
     track_events_init = (magic == 43 && nr_f > IPTIN && ni_f > PSIDE);
+  }
+  // [HYST] added: continue the t_min / margin visits if the file holds their state.
+  // Otherwise RecordBandEvents starts them from the raw state (IPTIN, PSIDE) on its first
+  // call, so a run restarted from a file written without track_hyst works.
+  if (track_hyst) {
+    track_hyst_init = (magic == 43 && nr_f > IPTIN_M && ni_f > PSIDE_M);
   }
 
   // 6. particle counts kept by the Mesh (used by the outputs)

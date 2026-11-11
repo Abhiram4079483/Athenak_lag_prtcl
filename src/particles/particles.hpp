@@ -149,6 +149,61 @@ class Particles {
   void AccumulateCellMeanAges(Real dt);  // [AGE] curve D
   void WriteAgeHistogram(Real t_end, Real interval);   // [AGE]
 
+  // [HYST] added: all members and functions down to WriteHystHistograms are new.
+  // Two extra visit definitions that do not count threshold flicker as new visits,
+  // run alongside the raw definition (reshist) in the same run, same classes and bins:
+  //   t_min : an exit only ends the visit if the tracer stays out of the band for
+  //           >= track_hyst_tmin; a quicker re-entry continues the same visit (the short
+  //           gap is included in the duration). The visit ends at the first exit time.
+  //   margin: a visit opens on entering tlo <= T < thi, and ends only when T leaves the
+  //           wider band tlo*10^-dlo <= T < thi*10^dhi, dlo = track_hyst_dex_lo,
+  //           dhi = track_hyst_dex_hi. Keep thi*10^dhi BELOW the ambient hot-gas
+  //           temperature, or gas back at that temperature never ends its visit.
+  // Written to <basename>.reshist_tmin.txt and .reshist_margin.txt (reshist format;
+  // m_band/n_band = mass/number in OPEN visits), and <basename>.littles.txt holding the
+  // time integral of the mass in open visits for raw, t_min and margin (Little's law).
+  bool track_hyst = false;            // <particles>/track_hyst
+  Real track_hyst_tmin = 0.0;         // <particles>/track_hyst_tmin [code time]
+  Real track_hyst_dex_lo = 0.0;       // <particles>/track_hyst_dex_lo [dex below tlo]
+  Real track_hyst_dex_hi = 0.0;       // <particles>/track_hyst_dex_hi [dex above thi]
+  bool track_hyst_init = false;       // hysteresis state set up yet?
+  DvceArray2D<Real> track_hist_tmin;  // (2*track_ncls, nbins), as track_hist
+  DvceArray2D<Real> track_hist_marg;  // (2*track_ncls, nbins), as track_hist
+  Real track_lit[3] = {0.0, 0.0, 0.0};   // this rank: int m_open dt (raw, t_min, margin)
+  std::FILE *track_tminfp = nullptr;  // rank 0 only
+  std::FILE *track_margfp = nullptr;  // rank 0 only
+  std::FILE *track_litfp = nullptr;   // rank 0 only
+  void AccumulateOpenMass(Real dt);   // adds to track_lit
+  void WriteHystHistograms(Real t_end, Real interval);
+
+  // [TRACK] added: selection of tracked tracers for clumps (no planar interface).
+  //   track_sel_mode = plane  (default): within track_dist cells of y = track_y0 (TRML)
+  //   track_sel_mode = scalar : host cell has scalar track_sel_scalar in
+  //                    [track_sel_smin, track_sel_smax) and T in
+  //                    [track_sel_tmin, track_sel_tmax)  (e.g. hot gas at a clump surface)
+  //   track_sel_mode = near_cold : host cell has T in [track_sel_tmin, track_sel_tmax)
+  //                    and some cell within track_sel_ncell cells (<= nghost, so MeshBlock
+  //                    edges are handled through the ghost zones) has T < track_sel_tcold.
+  //                    Independent of the cloud scalar, so it also finds hot gas next to
+  //                    cold gas condensed from the wind (C ~ 0) in the tail.
+  // Selection happens at the first step with t >= track_sel_time. Every passive scalar
+  // of the host cell (cloud fraction C, X-ray age) is written as extra columns.
+  int  track_sel_mode = 0;            // 0 plane, 1 scalar, 2 near_cold
+  Real track_sel_tcold = 3.0e4;       // [TRACK] near_cold: "cold" means T < this [K]
+  int  track_sel_ncell = 3;           // [TRACK] near_cold: search radius in cells
+  int  track_sel_scalar = 0;          // which passive scalar the scalar mode tests
+  Real track_sel_smin = 0.0, track_sel_smax = 1.0;
+  Real track_sel_tmax = 1.0e300;      // upper T limit [K] (both modes)
+  Real track_sel_time = 0.0;          // select at the first step with t >= this
+  int  track_nscal = 0;               // scalar columns written (set at selection)
+  // [TRACK] added: tracking windows. If <particles>/track_windows is set (e.g.
+  // "125,145,165"), a NEW selection is made at the start of each window and recorded for
+  // track_win_len (code time), then recording stops until the next window. If it is empty
+  // (default), one selection at track_sel_time is recorded to the end of the run.
+  std::vector<Real> track_win_t0;     // window start times, ascending
+  Real track_win_len = 5.0;           // <particles>/track_win_len
+  int  track_win_k = 0;               // current / next window
+
   // [INJECT] equal-mass tracers injected wherever gas flows IN through a physical
   // (non-periodic) domain boundary, so the tracer field keeps following the gas mass.
   // Uses the same time-integrated face mass flux (uflxidnsaved) as the MC pusher.

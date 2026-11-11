@@ -61,6 +61,24 @@ void AddSurvival(const DvceArray1D<Real> &acc, const int off, const Real tau,
   }
 }
 
+// [HYST] added: new device helper. Logs one completed visit of class cls, duration res
+// and mass m in a (2*ncls, nb) residence histogram (rows 0..ncls-1 counts, then mass),
+// with the same bins and edge clamping as the raw reshist.
+KOKKOS_INLINE_FUNCTION
+void LogVisit(const DvceArray2D<Real> &h, const int cls, const Real res, const Real m,
+              const Real lrmin, const Real dlr, const int nb, const int ncls) {
+  const int b = AgeBin(res, lrmin, dlr, nb);
+  Kokkos::atomic_add(&h(cls, b), 1.0);
+  Kokkos::atomic_add(&h(ncls + cls, b), m);
+}
+
+// [HYST] added: new device helper. Entry side code (+1 hot, -1 cold, other = injected
+// in band) -> class row index 0, 1, 2, as in the raw reshist.
+KOKKOS_INLINE_FUNCTION
+int EntryIndex(const int entry) {
+  return (entry == 1) ? 0 : ((entry == -1) ? 1 : 2);
+}
+
 //----------------------------------------------------------------------------------------
 //! \fn  void Particles::AssembleTasks
 //! \brief Adds hydro tasks to appropriate task lists used by time integrators.
@@ -235,6 +253,14 @@ TaskStatus Particles::ClearRecv(Driver *pdrive, int stage) {
 //!    closest one), i.e. the hot tracers nearest the interface.
 //! The kept candidates are sorted by tag and track_n are taken at even spacing, so the
 //! chosen tracers are spread over x and z.
+//! [TRACK] changed: (a) the hot window is dmin + track_dist (as in branch track_prtcl),
+//! not dmin + 1; (b) new track_sel_mode = scalar for clumps: candidates are tracers whose
+//! host cell has track_sel_smin <= scalar track_sel_scalar < track_sel_smax and
+//! track_sel_tmin <= T < track_sel_tmax, anywhere in the domain; (c) upper limit
+//! track_sel_tmax in all modes; (d) called at the first step with t >= track_sel_time,
+//! or at the start of each track_windows window; (e) new track_sel_mode = near_cold:
+//! host cell track_sel_tmin <= T < track_sel_tmax with a cell of T < track_sel_tcold
+//! within track_sel_ncell cells (hot gas bordering cold gas, whatever its C).
 
 void Particles::SelectTrackedParticles() {
   auto &indcs = pmy_pack->pmesh->mb_indcs;
@@ -256,6 +282,25 @@ void Particles::SelectTrackedParticles() {
   Real y0 = track_y0;
   Real dist = track_dist;
   Real tsel = track_sel_tmin;
+  // [TRACK] added: scalar (clump) selection mode, upper T limit, number of scalars written
+  const int smode = track_sel_mode;
+  const Real tselmax = track_sel_tmax;
+  const Real smin = track_sel_smin, smax = track_sel_smax;
+  const int nhyd = use_hydro ? pmy_pack->phydro->nhydro : pmy_pack->pmhd->nmhd;
+  const int nscal = use_hydro ? pmy_pack->phydro->nscalars : pmy_pack->pmhd->nscalars;
+  if (smode == 1 && (track_sel_scalar < 0 || track_sel_scalar >= nscal)) {
+    std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__ << std::endl
+              << "particles/track_sel_scalar = " << track_sel_scalar << " but there are "
+              << nscal << " passive scalars" << std::endl;
+    std::exit(EXIT_FAILURE);
+  }
+  const int isel = nhyd + track_sel_scalar;
+  track_nscal = nscal;
+  // [TRACK] added: near_cold mode settings (search radius in cells, per direction)
+  const Real tcold = track_sel_tcold;
+  const int ncl = track_sel_ncell;
+  const int nck = three_d ? ncl : 0;
+  const int ncj = multi_d ? ncl : 0;
 
   // 1. on the device, mark each candidate with its tag and its distance in cells
   DvceArray1D<int> cand("track_cand", (np > 0) ? np : 1);
@@ -265,9 +310,9 @@ void Particles::SelectTrackedParticles() {
   KOKKOS_LAMBDA(const int p) {
     int m = pi(PGID,p) - gids;
     if (m < 0 || m >= nmb || pi(PLASTMOVE,p) < 0) return;
-    Real dcell = fabs(pr(IPY,p) - y0)/mbsize.d_view(m).dx2;
-    if (dcell >= dist) return;
-    if (tsel > 0.0) {                      // temperature cut: look up T in the cell
+    // [TRACK] added: scalar mode, host cell must have smin <= s < smax and
+    // track_sel_tmin <= T < track_sel_tmax. The "distance" is set to 0 (not used).
+    if (smode == 1) {
       int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
       int jp = js, kp = ks;
       if (multi_d) {jp = (pr(IPY,p) - mbsize.d_view(m).x2min)/mbsize.d_view(m).dx2 + js;}
@@ -276,7 +321,52 @@ void Particles::SelectTrackedParticles() {
         return;
       }
       Real temp = tunit*gm1*w0_(m,IEN,kp,jp,ip)/w0_(m,IDN,kp,jp,ip);
-      if (temp < tsel) return;
+      Real sv = w0_(m,isel,kp,jp,ip);
+      if (temp < tsel || temp >= tselmax || sv < smin || sv >= smax) return;
+      cand(p) = pi(PTAG,p);
+      cdist(p) = 0.0;
+      return;
+    }
+    // [TRACK] added: near_cold mode. Host cell T in [tsel, tselmax) and a cell with
+    // T < tcold within ncl cells (box), looked up in w0 including the ghost zones, which
+    // ConToPrim fills over the whole mesh after the boundary exchange of every stage.
+    if (smode == 2) {
+      int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
+      int jp = js, kp = ks;
+      if (multi_d) {jp = (pr(IPY,p) - mbsize.d_view(m).x2min)/mbsize.d_view(m).dx2 + js;}
+      if (three_d) {kp = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 + ks;}
+      if (ip < is || ip >= is+nx1 || jp < js || jp >= js+nx2 || kp < ks || kp >= ks+nx3) {
+        return;
+      }
+      Real temp = tunit*gm1*w0_(m,IEN,kp,jp,ip)/w0_(m,IDN,kp,jp,ip);
+      if (temp < tsel || temp >= tselmax) return;
+      bool near = false;
+      for (int dk=-nck; dk<=nck && !near; ++dk) {
+        for (int dj=-ncj; dj<=ncj && !near; ++dj) {
+          for (int di=-ncl; di<=ncl && !near; ++di) {
+            const int k = kp + dk, j = jp + dj, i = ip + di;
+            if (tunit*gm1*w0_(m,IEN,k,j,i)/w0_(m,IDN,k,j,i) < tcold) {near = true;}
+          }
+        }
+      }
+      if (!near) return;
+      cand(p) = pi(PTAG,p);
+      cdist(p) = 0.0;
+      return;
+    }
+    Real dcell = fabs(pr(IPY,p) - y0)/mbsize.d_view(m).dx2;
+    if (dcell >= dist) return;
+    if (tsel > 0.0 || tselmax < 1.0e299) {   // [TRACK] changed: was if (tsel > 0.0)
+      int ip = (pr(IPX,p) - mbsize.d_view(m).x1min)/mbsize.d_view(m).dx1 + is;
+      int jp = js, kp = ks;
+      if (multi_d) {jp = (pr(IPY,p) - mbsize.d_view(m).x2min)/mbsize.d_view(m).dx2 + js;}
+      if (three_d) {kp = (pr(IPZ,p) - mbsize.d_view(m).x3min)/mbsize.d_view(m).dx3 + ks;}
+      if (ip < is || ip >= is+nx1 || jp < js || jp >= js+nx2 || kp < ks || kp >= ks+nx3) {
+        return;
+      }
+      Real temp = tunit*gm1*w0_(m,IEN,kp,jp,ip)/w0_(m,IDN,kp,jp,ip);
+      // [TRACK] changed: also the upper limit track_sel_tmax. was: if (temp < tsel) return;
+      if (temp < tsel || temp >= tselmax) return;
     }
     cand(p) = pi(PTAG,p);
     cdist(p) = dcell;
@@ -307,13 +397,17 @@ void Particles::SelectTrackedParticles() {
                  displs.data(), MPI_ATHENA_REAL, MPI_COMM_WORLD);
 #endif
 
-  // 3. with a temperature cut, keep only the row of cells nearest the interface
+  // 3. with a temperature cut, keep hot candidates within dist cells of the nearest one
+  // [TRACK] changed, as in branch track_prtcl (d77d8839): window dmin + dist, and only in
+  // plane mode. was: "keep only the row of cells nearest the interface",
+  //   if (tsel > 0.0 && nall > 0) {... if (all_d[n] < dmin + 1.0) ...}
   int nall = static_cast<int>(all.size());
-  if (tsel > 0.0 && nall > 0) {
+  int nall_search = nall;     // [TRACK] added: number of candidates found by the search
+  if (smode == 0 && tsel > 0.0 && nall > 0) {
     Real dmin = *std::min_element(all_d.begin(), all_d.end());
     std::vector<int> kept;
     for (int n=0; n<nall; ++n) {
-      if (all_d[n] < dmin + 1.0) {kept.push_back(all[n]);}
+      if (all_d[n] < dmin + dist) {kept.push_back(all[n]);}
     }
     all.swap(kept);
   }
@@ -333,27 +427,57 @@ void Particles::SelectTrackedParticles() {
   auto h_tags = Kokkos::create_mirror_view(track_tags);
   for (int s=0; s<track_nsel; ++s) {h_tags(s) = track_tags_host[s];}
   Kokkos::deep_copy(track_tags, h_tags);
-  track_rec = DvceArray2D<Real>("track_rec", 8, nbuf);
+  // [TRACK] changed: 8 + nscal rows (the passive scalars of the host cell).
+  // was: DvceArray2D<Real>("track_rec", 8, nbuf)
+  track_rec = DvceArray2D<Real>("track_rec", 8 + track_nscal, nbuf);
   track_selected = true;
 
   // 6. file header
+  // [TRACK] changed: describes the scalar mode too, and lists the scalar columns
   if (track_fp != nullptr) {
-    std::fprintf(track_fp, "# AthenaK per-step tracer history\n");
-    std::fprintf(track_fp, "# %d of %d tracers within %g cells of y = %g",
-                 track_nsel, ncand, static_cast<double>(dist), static_cast<double>(y0));
-    if (tsel > 0.0) {
-      std::fprintf(track_fp, ", T >= %g K, nearest row to the interface",
-                   static_cast<double>(tsel));
+    Real tsel_t = pmy_pack->pmesh->time + pmy_pack->pmesh->dt;
+    std::fprintf(track_fp, "# AthenaK per-step tracer history, selected at t = %.6e\n",
+                 static_cast<double>(tsel_t));
+    if (smode == 1) {
+      std::fprintf(track_fp, "# %d of %d tracers with host cell %g <= scalar %d < %g and "
+                   "%g <= T < %g K", track_nsel, ncand, static_cast<double>(smin),
+                   track_sel_scalar, static_cast<double>(smax), static_cast<double>(tsel),
+                   static_cast<double>(tselmax));
+    } else if (smode == 2) {   // [TRACK] added: near_cold header
+      std::fprintf(track_fp, "# %d of %d tracers with host cell %g <= T < %g K and a cell "
+                   "with T < %g K within %d cells", track_nsel, ncand,
+                   static_cast<double>(tsel), static_cast<double>(tselmax),
+                   static_cast<double>(tcold), ncl);
+    } else {
+      std::fprintf(track_fp, "# %d of %d tracers within %g cells of y = %g",
+                   track_nsel, ncand, static_cast<double>(dist), static_cast<double>(y0));
+      if (tsel > 0.0) {
+        std::fprintf(track_fp, ", T >= %g K, %d hot candidates in window",
+                     static_cast<double>(tsel), nall_search);
+      }
     }
     std::fprintf(track_fp, "\n# tags:");
     for (int s=0; s<track_nsel; ++s) {std::fprintf(track_fp, " %d", track_tags_host[s]);}
-    std::fprintf(track_fp, "\n# columns: time dt cycle tag x y z rho press T_K hop\n");
-    std::fprintf(track_fp, "# hop: 0 = stayed, 1/2 = -x/+x, 3/4 = -y/+y, 5/6 = -z/+z\n");
+    std::fprintf(track_fp, "\n# columns: time dt cycle tag x y z rho press T_K hop");
+    for (int n=0; n<track_nscal; ++n) {std::fprintf(track_fp, " s%d", n);}
+    std::fprintf(track_fp, "\n# hop: 0 = stayed, 1/2 = -x/+x, 3/4 = -y/+y, 5/6 = -z/+z\n");
+    if (track_nscal > 0) {
+      std::fprintf(track_fp, "# sN = passive scalar N of the host cell (clumps: s0 = cloud "
+                   "fraction C, s1 = X-ray age if <problem>/xage = true)\n");
+    }
     std::fflush(track_fp);
   }
+  // [TRACK] changed: names the parameters of the active mode, the time, and that only
+  // this window is affected. was: "... (track_dist, track_sel_tmin); history disabled"
   if (track_nsel == 0 && global_variable::my_rank == 0) {
-    std::cout << "[TRACK] WARNING: no tracers match the selection (track_dist, "
-              << "track_sel_tmin); history disabled" << std::endl;
+    std::cout << "[TRACK] WARNING: no tracers match the selection at t = "
+              << pmy_pack->pmesh->time + pmy_pack->pmesh->dt << " ("
+              << ((smode == 1) ? "track_sel_scalar/smin/smax, track_sel_tmin/tmax"
+                  : (smode == 2) ? "track_sel_tmin/tmax, track_sel_tcold, track_sel_ncell"
+                                 : "track_y0, track_dist, track_sel_tmin/tmax")
+              << "); nothing recorded "
+              << (track_win_t0.empty() ? "for the rest of the run" : "in this window")
+              << std::endl;
   }
 }
 
@@ -375,7 +499,41 @@ TaskStatus Particles::RecordTrack(Driver *pdriver, int stage) {
 //! tracer to <basename>.track.txt.
 
 void Particles::RecordTrackedHistory() {
-  if (!track_selected) {SelectTrackedParticles();}
+  // [TRACK] changed: select at the first step ending at t >= track_sel_time (default 0,
+  // i.e. the first step, as before), or, with track_windows, make a new selection at the
+  // start of each window and stop recording at its end.
+  // was: if (!track_selected) {SelectTrackedParticles();}
+  const Real tnow = pmy_pack->pmesh->time + pmy_pack->pmesh->dt;
+  if (!track_win_t0.empty()) {
+    const int nwin = static_cast<int>(track_win_t0.size());
+    // close the active window once it has ended
+    if (track_selected && tnow > track_win_t0[track_win_k] + track_win_len) {
+      if (track_fp != nullptr) {
+        std::fprintf(track_fp, "# window %d ended at t = %.6e\n", track_win_k,
+                     static_cast<double>(tnow));
+        std::fflush(track_fp);
+      }
+      track_selected = false;
+      track_nsel = 0;
+      ++track_win_k;
+    }
+    if (!track_selected) {
+      // skip windows already over (e.g. after a restart), then wait for the next one
+      while (track_win_k < nwin && tnow > track_win_t0[track_win_k] + track_win_len) {
+        ++track_win_k;
+      }
+      if (track_win_k >= nwin || tnow < track_win_t0[track_win_k]) return;
+      if (track_fp != nullptr) {
+        std::fprintf(track_fp, "# window %d: %.6e <= t <= %.6e\n", track_win_k,
+                     static_cast<double>(track_win_t0[track_win_k]),
+                     static_cast<double>(track_win_t0[track_win_k] + track_win_len));
+      }
+      SelectTrackedParticles();
+    }
+  } else if (!track_selected) {
+    if (tnow < track_sel_time) return;
+    SelectTrackedParticles();
+  }
   int ncycle = pmy_pack->pmesh->ncycle;
   if (track_nsel == 0 || (ncycle + 1) % track_dcycle != 0) {
     return;
@@ -400,14 +558,25 @@ void Particles::RecordTrackedHistory() {
   int nsel = track_nsel;
   auto &tags = track_tags;
   auto &rec = track_rec;
+  // [TRACK] added: passive scalars of the host cell are written as extra columns
+  const int nsc = track_nscal;
+  const int nhyd = use_hydro ? pmy_pack->phydro->nhydro : pmy_pack->pmhd->nmhd;
+  const int nrow = 8 + nsc;
 
   // 1. each rank fills the rows of the tracked tracers it owns; the others stay 0
   Kokkos::deep_copy(rec, 0.0);
   par_for("track_record", DevExeSpace(), 0, (np-1),
   KOKKOS_LAMBDA(const int p) {
+    // [TRACK] changed: binary search (tags are sorted ascending at selection), so the
+    // cost does not grow with track_n for ~1e7 tracers. was: a linear scan
+    //   for (int n=0; n<nsel; ++n) {if (tags(n) == pi(PTAG,p)) {s = n; break;}}
     int s = -1;
-    for (int n=0; n<nsel; ++n) {
-      if (tags(n) == pi(PTAG,p)) {s = n; break;}
+    const int tg = pi(PTAG,p);
+    int lo = 0, hi = nsel - 1;
+    while (lo <= hi) {
+      const int mid = (lo + hi)/2;
+      if (tags(mid) == tg) {s = mid; break;}
+      if (tags(mid) < tg) {lo = mid + 1;} else {hi = mid - 1;}
     }
     if (s < 0) return;
     int m = pi(PGID,p) - gids;
@@ -431,13 +600,16 @@ void Particles::RecordTrackedHistory() {
     rec(5,s) = tunit*prs/rho;              // same formula as the ISM cooling
     rec(6,s) = (lm >= 0) ? static_cast<Real>(lm % 8) : -1.0;
     rec(7,s) = 1.0;                        // "found" flag
+    // [TRACK] added: host-cell passive scalars (clumps: C, X-ray age)
+    for (int n=0; n<nsc; ++n) {rec(8 + n, s) = w0_(m, nhyd + n, kp, jp, ip);}
   });
 
   // 2. copy the small buffer to the host and sum it onto rank 0
+  // [TRACK] changed: nrow = 8 + nsc rows. was: 8 everywhere below
   auto h_rec = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), rec);
-  int nval = 8*nsel;
+  int nval = nrow*nsel;
   std::vector<Real> buf(nval), gbuf(nval);
-  for (int f=0; f<8; ++f) {
+  for (int f=0; f<nrow; ++f) {
     for (int s=0; s<nsel; ++s) {buf[f*nsel + s] = h_rec(f,s);}
   }
 #if MPI_PARALLEL_ENABLED
@@ -457,7 +629,9 @@ void Particles::RecordTrackedHistory() {
         std::cout << "[TRACK] WARNING: tag " << track_tags_host[s] << " found "
                   << found << " times at cycle " << ncycle + 1 << std::endl;
       }
-      std::fprintf(track_fp, "%.10e %.4e %d %d %.6e %.6e %.6e %.6e %.6e %.6e %d\n",
+      // [TRACK] changed: the "\n" is written after the new scalar columns.
+      // was: the same format string ending in "%d\n"
+      std::fprintf(track_fp, "%.10e %.4e %d %d %.6e %.6e %.6e %.6e %.6e %.6e %d",
                    t_end, dt, ncycle + 1, track_tags_host[s],
                    static_cast<double>(gbuf[0*nsel + s]),
                    static_cast<double>(gbuf[1*nsel + s]),
@@ -466,6 +640,11 @@ void Particles::RecordTrackedHistory() {
                    static_cast<double>(gbuf[4*nsel + s]),
                    static_cast<double>(gbuf[5*nsel + s]),
                    static_cast<int>(gbuf[6*nsel + s]));
+      // [TRACK] added: host-cell passive scalars (s0 = C, s1 = X-ray age in clumps)
+      for (int n=0; n<nsc; ++n) {
+        std::fprintf(track_fp, " %.6e", static_cast<double>(gbuf[(8 + n)*nsel + s]));
+      }
+      std::fprintf(track_fp, "\n");
     }
     if (((ncycle + 1)/track_dcycle) % 100 == 0) {std::fflush(track_fp);}
   }
@@ -542,8 +721,28 @@ void Particles::RecordBandEvents() {
   auto acc  = track_age;
   auto csum = track_cellsum;
 
+  // [HYST] added: this block is new. Settings for the t_min and margin visit rules (see
+  // particles.hpp). hcopy: first call after a restart from a file without their state:
+  // start them from the raw state (IPTIN, PSIDE), so visits in progress continue.
+  const bool hyst = track_hyst;
+  const bool hcopy = hyst && !first && !track_hyst_init;
+  const Real htmin = track_hyst_tmin;
+  const Real wlo = track_tlo*std::pow(10.0, -track_hyst_dex_lo);
+  const Real whi = track_thi*std::pow(10.0, track_hyst_dex_hi);
+  auto ht = track_hist_tmin;
+  auto hm = track_hist_marg;
+
   par_for("track_events", DevExeSpace(), 0, (np-1),
   KOKKOS_LAMBDA(const int p) {
+    // [HYST] added: copy the raw state into the t_min / margin state (see hcopy above)
+    if (hcopy && pr(IPTIN,p) > -2.5) {
+      pr(IPTIN_T,p) = pr(IPTIN,p);
+      pr(IPTEX_T,p) = -1.0;
+      pi(PSIDE_T,p) = pi(PSIDE,p);
+      pi(PXSIDE_T,p) = 0;
+      pr(IPTIN_M,p) = pr(IPTIN,p);
+      pi(PSIDE_M,p) = pi(PSIDE,p);
+    }
     // [BND] changed: a tracer that left the domain this step was frozen in the particle
     // exchange (bvals_part.cpp), which runs before this task, but it still carries its
     // IPTIN / PSIDE. If it was in the band, its visit ended at the boundary: log it with
@@ -577,6 +776,30 @@ void Particles::RecordBandEvents() {
             evb(n,3) = 2.0;
           }
         }
+        // [HYST] added: close the t_min and margin visits of a tracer that left the
+        // domain. t_min: if its exit was still provisional, the visit ended at that exit
+        // (normal hot/cold exit class); if it was in the band, it ended at the boundary.
+        // margin: an open visit ends at the boundary. Done here, before IPTIN = -3, so a
+        // slot is only reused (InjectAtBoundaries) after all three rules have logged it.
+        if (hyst && !first) {
+          const Real mp = pr(IPM,p);
+          const Real tT = pr(IPTIN_T,p);
+          const int eT = pi(PSIDE_T,p);
+          if (tT >= 0.0 && eT != 0) {
+            const Real tex = pr(IPTEX_T,p);
+            if (tex >= 0.0) {
+              const int cls = 3*EntryIndex(eT) + ((pi(PXSIDE_T,p) == 1) ? 0 : 1);
+              LogVisit(ht, cls, tex - tT, mp, lrmin, dlr, nbins, ncls);
+            } else {
+              LogVisit(ht, 3*EntryIndex(eT) + 2, t_end - tT, mp, lrmin, dlr, nbins, ncls);
+            }
+          }
+          const Real tM = pr(IPTIN_M,p);
+          const int eM = pi(PSIDE_M,p);
+          if (tM >= 0.0 && eM != 0) {
+            LogVisit(hm, 3*EntryIndex(eM) + 2, t_end - tM, mp, lrmin, dlr, nbins, ncls);
+          }
+        }
         pr(IPTIN,p) = -3.0;
       }
       return;
@@ -598,7 +821,70 @@ void Particles::RecordBandEvents() {
     if (first) {                           // first call: set the state, log nothing
       pr(IPTIN,p) = inband ? -2.0 : -1.0;
       pi(PSIDE,p) = inband ? 0 : side;
+      // [HYST] added: same initial state for the t_min and margin rules
+      if (hyst) {
+        pr(IPTIN_T,p) = pr(IPTIN,p);
+        pr(IPTEX_T,p) = -1.0;
+        pi(PSIDE_T,p) = pi(PSIDE,p);
+        pi(PXSIDE_T,p) = 0;
+        pr(IPTIN_M,p) = pr(IPTIN,p);
+        pi(PSIDE_M,p) = pi(PSIDE,p);
+      }
       return;
+    }
+
+    // [HYST] added: this block is new; it only touches the t_min / margin slots, so the
+    // raw logic below is unchanged. State values as for IPTIN: >= 0 open since then,
+    // -2 open with unknown entry (never logged), -1 not in a visit.
+    if (hyst) {
+      const Real mp = pr(IPM,p);
+      // ---- t_min: an exit is provisional until the tracer has stayed out for htmin ----
+      const Real tT = pr(IPTIN_T,p);
+      if (tT > -0.5 || tT < -1.5) {                       // visit open
+        const Real tex = pr(IPTEX_T,p);
+        if (tex >= 0.0) {                                 // exit pending
+          if (inband) {
+            pr(IPTEX_T,p) = -1.0;                         // back in time: same visit
+          } else if (t_end - tex >= htmin) {              // stayed out: visit ended at tex
+            const int eT = pi(PSIDE_T,p);
+            if (tT >= 0.0 && eT != 0) {
+              const int cls = 3*EntryIndex(eT) + ((pi(PXSIDE_T,p) == 1) ? 0 : 1);
+              LogVisit(ht, cls, tex - tT, mp, lrmin, dlr, nbins, ncls);
+            }
+            pr(IPTIN_T,p) = -1.0;
+            pr(IPTEX_T,p) = -1.0;
+            pi(PSIDE_T,p) = side;
+          }
+        } else if (!inband) {                             // first step out: provisional
+          pr(IPTEX_T,p) = t_end;
+          pi(PXSIDE_T,p) = side;
+        }
+      } else {                                            // not in a visit
+        if (inband) {
+          pr(IPTIN_T,p) = t_end;                          // PSIDE_T keeps the entry side
+        } else {
+          pi(PSIDE_T,p) = side;
+        }
+      }
+      // ---- margin: open on entering the band, close on leaving the wider band ----
+      const Real tM = pr(IPTIN_M,p);
+      if (tM > -0.5 || tM < -1.5) {                       // visit open
+        if (!(temp >= wlo && temp < whi)) {               // left the wide band
+          const int eM = pi(PSIDE_M,p);
+          if (tM >= 0.0 && eM != 0) {
+            const int cls = 3*EntryIndex(eM) + ((side == 1) ? 0 : 1);
+            LogVisit(hm, cls, t_end - tM, mp, lrmin, dlr, nbins, ncls);
+          }
+          pr(IPTIN_M,p) = -1.0;
+          pi(PSIDE_M,p) = side;
+        }
+      } else {                                            // not in a visit
+        if (inband) {
+          pr(IPTIN_M,p) = t_end;                          // PSIDE_M keeps the entry side
+        } else {
+          pi(PSIDE_M,p) = side;                           // last side seen outside band
+        }
+      }
     }
     if (inband) {
       if (tin < -0.5 && tin > -1.5) {pr(IPTIN,p) = t_end;}   // entered this step
@@ -656,6 +942,12 @@ void Particles::RecordBandEvents() {
   // [AGE] added: once the per-cell tracer sums are complete, loop over band cells to fill
   // curve D and the B moments (skipped on the first call, when nothing was accumulated)
   if (agehist && !first) {AccumulateCellMeanAges(dt);}
+  // [HYST] added: state of the t_min / margin rules is now set; add this step's mass in
+  // open visits to the Little's-law integrals
+  if (hyst) {
+    track_hyst_init = true;
+    if (!first) {AccumulateOpenMass(dt);}
+  }
 
   // optional raw log: copy only the rows that were filled and append them
   if (raw) {
@@ -740,6 +1032,11 @@ void Particles::WriteResidenceHistogram(Real t_end) {
   // same interval as this reshist row, so rows of the two files line up one to one
   if (track_agehist) {
     WriteAgeHistogram(t_end, t_end - (track_hist_next - track_hist_dt));
+  }
+  // [HYST] added: write (and reset) the t_min / margin histograms and the Little's-law
+  // integrals on the same rows as this reshist row
+  if (track_hyst) {
+    WriteHystHistograms(t_end, t_end - (track_hist_next - track_hist_dt));
   }
   while (track_hist_next <= t_end) {track_hist_next += track_hist_dt;}
 }
@@ -838,6 +1135,106 @@ void Particles::WriteAgeHistogram(Real t_end, Real interval) {
     std::fflush(track_agefp);
   }
   Kokkos::deep_copy(track_age, 0.0);
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void Particles::AccumulateOpenMass
+//! \brief [HYST] added: new function. Adds (mass in an open visit)*dt for the raw,
+//! t_min and margin rules to this rank's track_lit. "Open" includes visits with unknown
+//! entry (state -2) and, for t_min, visits whose exit is still provisional. With
+//! Little's law, <mass open> = (visit mass rate) * <tau> for each rule.
+
+void Particles::AccumulateOpenMass(Real dt) {
+  auto pr = prtcl_rdata;
+  auto pi = prtcl_idata;
+  const int np = nprtcl_thispack;
+  Real s0 = 0.0, s1 = 0.0, s2 = 0.0;
+  Kokkos::parallel_reduce("track_openmass", Kokkos::RangePolicy<>(DevExeSpace(), 0, np),
+  KOKKOS_LAMBDA(const int p, Real &a0, Real &a1, Real &a2) {
+    if (pi(PLASTMOVE,p) < 0) return;
+    const Real mp = pr(IPM,p);
+    const Real t0 = pr(IPTIN,p), t1 = pr(IPTIN_T,p), t2 = pr(IPTIN_M,p);
+    if (t0 > -0.5 || (t0 < -1.5 && t0 > -2.5)) {a0 += mp;}
+    if (t1 > -0.5 || (t1 < -1.5 && t1 > -2.5)) {a1 += mp;}
+    if (t2 > -0.5 || (t2 < -1.5 && t2 > -2.5)) {a2 += mp;}
+  }, s0, s1, s2);
+  track_lit[0] += s0*dt;
+  track_lit[1] += s1*dt;
+  track_lit[2] += s2*dt;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn void Particles::WriteHystHistograms
+//! \brief [HYST] added: new function. Same as WriteResidenceHistogram for the t_min and
+//! margin histograms (one row each, same columns as reshist, with m_band/n_band replaced
+//! by the mass/number in an open visit), plus one row of the Little's-law integrals.
+//! Called from WriteResidenceHistogram, so rows line up with reshist rows.
+
+void Particles::WriteHystHistograms(Real t_end, Real interval) {
+  auto pr = prtcl_rdata;
+  auto pi = prtcl_idata;
+  const int np = nprtcl_thispack;
+  const int nbins = track_hist_nbins;
+  const int ncls = track_ncls;
+  const int nh = 2*ncls*nbins;
+
+  // mass and number in an open visit now, for t_min (0, 1) and margin (2, 3)
+  Real mT = 0.0, nT = 0.0, mM = 0.0, nM = 0.0;
+  Kokkos::parallel_reduce("track_hyst_open", Kokkos::RangePolicy<>(DevExeSpace(), 0, np),
+  KOKKOS_LAMBDA(const int p, Real &a0, Real &a1, Real &a2, Real &a3) {
+    if (pi(PLASTMOVE,p) < 0) return;
+    const Real t1 = pr(IPTIN_T,p), t2 = pr(IPTIN_M,p);
+    if (t1 > -0.5 || (t1 < -1.5 && t1 > -2.5)) {a0 += pr(IPM,p); a1 += 1.0;}
+    if (t2 > -0.5 || (t2 < -1.5 && t2 > -2.5)) {a2 += pr(IPM,p); a3 += 1.0;}
+  }, mT, nT, mM, nM);
+
+  // one buffer: [mT nT histT(nh) mM nM histM(nh) lit(3)]
+  auto h_t = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), track_hist_tmin);
+  auto h_m = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), track_hist_marg);
+  const int nval = 2*(2 + nh) + 3;
+  std::vector<Real> buf(nval), gbuf(nval);
+  buf[0] = mT;
+  buf[1] = nT;
+  buf[2 + nh] = mM;
+  buf[3 + nh] = nM;
+  for (int r=0; r<2*ncls; ++r) {
+    for (int b=0; b<nbins; ++b) {
+      buf[2 + r*nbins + b] = h_t(r,b);
+      buf[4 + nh + r*nbins + b] = h_m(r,b);
+    }
+  }
+  for (int d=0; d<3; ++d) {buf[4 + 2*nh + d] = track_lit[d];}
+#if MPI_PARALLEL_ENABLED
+  MPI_Reduce(buf.data(), gbuf.data(), nval, MPI_ATHENA_REAL, MPI_SUM, 0, MPI_COMM_WORLD);
+#else
+  gbuf = buf;
+#endif
+
+  std::FILE *fps[2] = {track_tminfp, track_margfp};
+  for (int d=0; d<2; ++d) {
+    std::FILE *f = fps[d];
+    if (f == nullptr) continue;
+    const Real *g = gbuf.data() + d*(2 + nh);
+    std::fprintf(f, "%.8e %.8e %.6e %.0f", static_cast<double>(t_end),
+                 static_cast<double>(interval), static_cast<double>(g[0]),
+                 static_cast<double>(g[1]));
+    for (int n=0; n<ncls*nbins; ++n) {std::fprintf(f, " %.0f", static_cast<double>(g[2+n]));}
+    for (int n=ncls*nbins; n<nh; ++n) {
+      std::fprintf(f, " %.6e", static_cast<double>(g[2+n]));
+    }
+    std::fprintf(f, "\n");
+    std::fflush(f);
+  }
+  if (track_litfp != nullptr) {
+    std::fprintf(track_litfp, "%.8e %.8e %.8e %.8e %.8e\n", static_cast<double>(t_end),
+                 static_cast<double>(interval), static_cast<double>(gbuf[4 + 2*nh]),
+                 static_cast<double>(gbuf[5 + 2*nh]), static_cast<double>(gbuf[6 + 2*nh]));
+    std::fflush(track_litfp);
+  }
+
+  Kokkos::deep_copy(track_hist_tmin, 0.0);
+  Kokkos::deep_copy(track_hist_marg, 0.0);
+  for (int d=0; d<3; ++d) {track_lit[d] = 0.0;}
 }
 
 //----------------------------------------------------------------------------------------
@@ -1071,6 +1468,7 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
     auto pi = prtcl_idata;
     const int nr = nrdata, ni = nidata;
     const bool trk = track_events;
+    const bool hy = track_hyst;   // [HYST] added
     const int tag0 = inject_tag_base + myrank + nranks*inject_tag_count;
     for (auto &w : faces) {
       if (w.nnew == 0) continue;
@@ -1113,6 +1511,16 @@ TaskStatus Particles::InjectAtBoundaries(Driver *pdriver, int stage) {
             // in the band, its visit starts now and is logged in the bnd->... classes.
             // If it is outside the band, RecordBandEvents overwrites PSIDE with +1/-1.
             pi(PSIDE,p) = 2;
+            // [HYST] added: same for the t_min / margin rules (the slots were just
+            // zeroed, and IPTEX_T = 0 would mean "exit pending since t = 0")
+            if (hy) {
+              pr(IPTIN_T,p) = -1.0;
+              pr(IPTEX_T,p) = -1.0;
+              pi(PSIDE_T,p) = 2;
+              pi(PXSIDE_T,p) = 0;
+              pr(IPTIN_M,p) = -1.0;
+              pi(PSIDE_M,p) = 2;
+            }
           }
         }
       });

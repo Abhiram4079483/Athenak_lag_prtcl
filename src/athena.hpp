@@ -65,9 +65,18 @@ enum MetricIndex {I00=0, I01=1, I02=2, I03=3, I11=4, I12=5, I13=6, I22=7, I23=8,
 // array indices for particle arrays
 enum ParticlesIndex {PGID=0, PTAG=1, PLASTMOVE=2, PLASTLEVEL=3,
                      PSIDE=4,  // [TRACK] last side seen outside the band (int)
+                     // [HYST] added: visit state for the two flicker-free visit rules
+                     // (only allocated if <particles>/track_hyst = true)
+                     PSIDE_T=5,   // t_min rule: entry side of the open visit (int)
+                     PXSIDE_T=6,  // t_min rule: side of the provisional exit (int)
+                     PSIDE_M=7,   // margin rule: entry side of the open visit (int)
                      IPX=0, IPY=1, IPZ=2, IPVX=3, IPVY=4, IPVZ=5,IPM=6,
                      IPXMIN=3, IPYMIN=4, IPZMIN=5, IPTMIN=6,
-                     IPTIN=7};  // [TRACK] band entry time (only if track_events=true)
+                     IPTIN=7,   // [TRACK] band entry time (only if track_events=true)
+                     // [HYST] added (real slots, only if track_hyst = true):
+                     IPTIN_T=8,   // t_min rule: visit start time (-1 out, -2 unknown)
+                     IPTEX_T=9,   // t_min rule: provisional exit time (-1 = none)
+                     IPTIN_M=10}; // margin rule: visit start time (-1 out, -2 unknown)
 
 // integer constants to specify spatial reconstruction methods
 enum ReconstructionMethod {dc, plm, ppm4, ppmx, wenoz};
