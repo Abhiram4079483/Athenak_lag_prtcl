@@ -35,19 +35,60 @@ void SourceTerms::NewTimeStep(const DvceArray5D<Real> &w0, const EOS_Data &eos_d
   const int nji  = nx2*nx1;
   dtnew = static_cast<Real>(std::numeric_limits<float>::max());
 
-  if (ism_cooling) {
+  // Exact (Townsend) integration is stable for any dt, so cooling limits the timestep
+  // only if cooling_dtfac > 0: then dt <= cooling_dtfac * min(t_cool). Cells at (or
+  // within 1% of) the energy floor are skipped, they cannot cool further.
+  if (ism_cooling && cool_townsend) {
+    if (cool_dtfac > 0.0) {
+      Real gm1 = eos_data.gamma - 1.0;
+      Real pfloor = eos_data.pfloor;
+      Real tfloor_code = eos_data.tfloor;
+      Real heating_rate = hrate;
+      Real temp_unit = pmy_pack->punit->temperature_cgs();
+      Real n_unit = CoolingNumberUnit();
+      Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
+                          / n_unit/n_unit;
+      Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
+                          / n_unit;
+      auto ct = ctab;
+      Real tmin = dtnew;
+      Kokkos::parallel_reduce("srcterms_townsend_newdt",
+                              Kokkos::RangePolicy<>(DevExeSpace(), 0, nmkji),
+      KOKKOS_LAMBDA(const int &idx, Real &min_dt) {
+        int m = (idx)/nkji;
+        int k = (idx - m*nkji)/nji;
+        int j = (idx - m*nkji - k*nji)/nx1;
+        int i = (idx - m*nkji - k*nji - j*nx1) + is;
+        k += ks;
+        j += js;
+        Real rho = w0(m,IDN,k,j,i);
+        Real eint = w0(m,IEN,k,j,i);
+        Real efl = fmax(pfloor, rho*tfloor_code)/gm1;
+        if (eint > 1.01*efl) {
+          Real temp = temp_unit*gm1*eint/rho;
+          Real net = FLT_MIN + fabs(rho*(rho*CoolLambdaTab(ct, temp)/cooling_unit
+                                         - heating_rate/heating_unit));
+          min_dt = fmin(eint/net, min_dt);
+        }
+      }, Kokkos::Min<Real>(tmin));
+      // Mesh::NewTimeStep multiplies dtnew by the CFL number, so divide it out here
+      dtnew = fmin(dtnew, cool_dtfac*tmin/(pmy_pack->pmesh->cfl_no));
+    }
+  } else if (ism_cooling) {
     Real use_e = eos_data.use_e;
     Real gamma = eos_data.gamma;
     Real gm1 = gamma - 1.0;
     Real heating_rate = hrate;
     Real temp_unit = pmy_pack->punit->temperature_cgs();
     Real tfloor = eos_data.tfloor*temp_unit;
-    Real n_unit = pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
-                  / pmy_pack->punit->atomic_mass_unit_cgs;
+    // n = rho/(mu m_u) (legacy) or n_H = X rho/m_H (cooling_norm = nh2 or ne_nh)
+    Real n_unit = CoolingNumberUnit();
     Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
                         / n_unit/n_unit;
     Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
                         / n_unit;
+    const bool use_tab = cool_gs07;
+    auto ct = ctab;
 
     // find smallest (e/cooling_rate) in each cell
     Kokkos::parallel_reduce("srcterms_cooling_newdt",
@@ -72,7 +113,8 @@ void SourceTerms::NewTimeStep(const DvceArray5D<Real> &w0, const EOS_Data &eos_d
         eint = w0(m,ITM,k,j,i)*w0(m,IDN,k,j,i)/gm1;
       }
 
-      Real lambda_cooling = ISMCoolFn(temp, tfloor)/cooling_unit;
+      Real lambda_cooling = (use_tab ? CoolLambdaTab(ct, temp) : ISMCoolFn(temp, tfloor))
+                            /cooling_unit;
       Real gamma_heating = heating_rate/heating_unit;
 
       // add a tiny number

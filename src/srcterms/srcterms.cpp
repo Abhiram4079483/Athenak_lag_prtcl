@@ -52,9 +52,15 @@ SourceTerms::SourceTerms(std::string block, MeshBlockPack *pp, ParameterInput *p
     }
   }
 
-  // (2) Optically thin ISM cooling
+  // (2) Optically thin ISM cooling (options and cooling tables: srcterms_cooling.cpp)
+  cool_gs07 = false;
+  cool_townsend = false;
+  cool_per_nh = false;
+  cool_xh = 1.0;
+  cool_dtfac = 0.0;
   if (ism_cooling) {
     hrate = pin->GetReal(block, "hrate");
+    InitISMCooling(block, pin);
   }
 
   // (3) optically thin relativistic cooling
@@ -92,7 +98,9 @@ void SourceTerms::ApplySrcTerms(const DvceArray5D<Real> &w0, const EOS_Data &eos
                                 const Real bdt, DvceArray5D<Real> &u0) {
   // NOTE source terms must be computed using primitive (w0) and NOT conserved (u0) vars
   if (const_accel) ConstantAccel(w0, eos_data,  bdt, u0);
-  if (ism_cooling) ISMCooling(w0, eos_data, bdt, u0);
+  // with exact (Townsend) integration the cooling is not applied in the RK stages; the
+  // Driver applies it once per cycle after the stages (SourceTerms::TownsendCooling)
+  if (ism_cooling && !cool_townsend) ISMCooling(w0, eos_data, bdt, u0);
   if (rel_cooling) RelCooling(w0, eos_data, bdt, u0);
   return;
 }
@@ -146,11 +154,13 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   Real heating_rate = hrate;
   Real temp_unit = pmy_pack->punit->temperature_cgs();
   Real tfloor = eos_data.tfloor*temp_unit;
-  Real n_unit = pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
-                /pmy_pack->punit->atomic_mass_unit_cgs;
+  // n = rho/(mu m_u) (legacy) or n_H = X rho/m_H (cooling_norm = nh2 or ne_nh)
+  Real n_unit = CoolingNumberUnit();
   Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
                       /n_unit/n_unit;
   Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()/n_unit;
+  const bool use_tab = cool_gs07;
+  auto ct = ctab;
 
   // // --- DEBUG: Print units on the very first iteration ---
   // static bool first_time = true;
@@ -176,7 +186,8 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
       temp = temp_unit*w0(m,ITM,k,j,i);
     }
 
-    Real lambda_cooling = ISMCoolFn(temp, tfloor)/cooling_unit;
+    Real lambda_cooling = (use_tab ? CoolLambdaTab(ct, temp) : ISMCoolFn(temp, tfloor))
+                          /cooling_unit;
     Real gamma_heating = heating_rate/heating_unit;
 
     // Real net_cooling = (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating);

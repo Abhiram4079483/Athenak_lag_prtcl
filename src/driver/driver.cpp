@@ -23,6 +23,8 @@
 #include "dyn_grmhd/dyn_grmhd.hpp"
 #include "ion-neutral/ion-neutral.hpp"
 #include "radiation/radiation.hpp"
+#include "eos/eos.hpp"
+#include "srcterms/srcterms.hpp"
 #include "driver.hpp"
 
 #if MPI_PARALLEL_ENABLED
@@ -402,6 +404,12 @@ void Driver::Execute(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
         ExecuteTaskList(pmesh, "after_stagen", stage);
       }
 
+      // Operator-split ISM cooling with exact integration (only active when
+      // <hydro_srcterms>/<mhd_srcterms> uses cooling_integrator = townsend). Done BEFORE
+      // "after_timeintegrator" so the Lagrangian tracers pushed there see the
+      // post-cooling temperature, as they do with the in-stage explicit cooling.
+      ApplyOperatorSplitCooling(pmesh);
+
       // Work after time integrator indicated by "1" in stage
       ExecuteTaskList(pmesh, "after_timeintegrator", 1);
 
@@ -519,6 +527,33 @@ void Driver::Finalize(Mesh *pmesh, ParameterInput *pin, Outputs *pout) {
       std::cout << "cpu time used  = " << exe_time << std::endl;
       std::cout << "zone-cycles/cpu_second = " << zcps << std::endl;
       std::cout << "particle-updates/cpu_second = " << pups << std::endl;
+    }
+  }
+  return;
+}
+
+//----------------------------------------------------------------------------------------  // NOLINT(whitespace/line_length)
+//! \fn Driver::ApplyOperatorSplitCooling()
+//! \brief Exact (Townsend 2009) ISM cooling over the full step pm->dt, once per cycle
+//! after the RK stages, when u0/w0 are consistent in active and ghost cells.
+
+void Driver::ApplyOperatorSplitCooling(Mesh *pm) {
+  // After the cooling, the source-term timestep is recomputed from the post-cooling state
+  // (the Hydro/MHD NewTimeStep task ran before it); this matters only if cooling_dtfac > 0
+  hydro::Hydro *phyd = pm->pmb_pack->phydro;
+  if (phyd != nullptr && phyd->psrc != nullptr && phyd->psrc->ism_cooling &&
+      phyd->psrc->cool_townsend) {
+    phyd->psrc->TownsendCooling(phyd->w0, phyd->u0, phyd->peos->eos_data, pm->dt);
+    if (phyd->psrc->cool_dtfac > 0.0) {
+      phyd->psrc->NewTimeStep(phyd->w0, phyd->peos->eos_data);
+    }
+  }
+  mhd::MHD *pmhd = pm->pmb_pack->pmhd;
+  if (pmhd != nullptr && pmhd->psrc != nullptr && pmhd->psrc->ism_cooling &&
+      pmhd->psrc->cool_townsend) {
+    pmhd->psrc->TownsendCooling(pmhd->w0, pmhd->u0, pmhd->peos->eos_data, pm->dt);
+    if (pmhd->psrc->cool_dtfac > 0.0) {
+      pmhd->psrc->NewTimeStep(pmhd->w0, pmhd->peos->eos_data);
     }
   }
   return;
