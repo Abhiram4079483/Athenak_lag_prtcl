@@ -18,6 +18,7 @@
 #include "coordinates/cell_locations.hpp"
 #include "eos/eos.hpp"
 #include "geodesic-grid/geodesic_grid.hpp"
+#include "globals.hpp"
 //#include "hydro/hydro.hpp"
 #include "ismcooling.hpp"
 #include "mesh/mesh.hpp"
@@ -55,6 +56,37 @@ SourceTerms::SourceTerms(std::string block, MeshBlockPack *pp, ParameterInput *p
   // (2) Optically thin ISM cooling
   if (ism_cooling) {
     hrate = pin->GetReal(block, "hrate");
+    if (pmy_pack->punit == nullptr) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "ism_cooling requires a <units> block" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    // Normalisation of the volumetric rate. Schure+09 Lambda_hd (Table 2) and KI02 are
+    // per n_H^2, so nh2 is the consistent choice; n2 (n = rho/(mu m_u)) is legacy and
+    // overcools by (n/n_H)^2 ~ 5.3 for mu = 0.62, X = 0.7.
+    std::string norm = pin->GetOrAddString(block, "cooling_norm", "n2");
+    if (norm == "n2") {
+      cool_per_nh = false;
+    } else if (norm == "nh2") {
+      cool_per_nh = true;
+    } else {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "cooling_norm = " << norm << " not valid (use n2 or nh2)"
+                << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    cool_xh = pin->GetOrAddReal(block, "cooling_xh", 0.7);
+    if (cool_xh <= 0.0 || cool_xh > 1.0) {
+      std::cout << "### FATAL ERROR in " << __FILE__ << " at line " << __LINE__
+                << std::endl << "cooling_xh must lie in (0, 1]" << std::endl;
+      std::exit(EXIT_FAILURE);
+    }
+    if (global_variable::my_rank == 0) {
+      std::cout << "ISM cooling: cooling_norm = " << norm;
+      if (cool_per_nh) {std::cout << ", X_H = " << cool_xh;}
+      std::cout << ", n per unit code density = " << CoolingNumberUnit() << " cm^-3"
+                << std::endl;
+    }
   }
 
   // (3) optically thin relativistic cooling
@@ -146,25 +178,10 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
   Real heating_rate = hrate;
   Real temp_unit = pmy_pack->punit->temperature_cgs();
   Real tfloor = eos_data.tfloor*temp_unit;
-  Real n_unit = pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
-                /pmy_pack->punit->atomic_mass_unit_cgs;
+  Real n_unit = CoolingNumberUnit();
   Real cooling_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()
                       /n_unit/n_unit;
   Real heating_unit = pmy_pack->punit->pressure_cgs()/pmy_pack->punit->time_cgs()/n_unit;
-
-  // --- DEBUG: Print units on the very first iteration ---
-  static bool first_time = true;
-  if (first_time) {
-    std::cout << "\n>> DEBUG: [First Iteration] temp_unit = " << temp_unit 
-              << ", cooling_unit = " << cooling_unit 
-              << ", heating_unit = " << heating_unit << "\n" << std::endl;
-    first_time = false;
-  }
-
-  auto &size = pmy_pack->pmb->mb_size;
-
-  // --- DEBUG: Print before entering the parallel loop ---
-  std::cout << ">> DEBUG: Entering ISMCooling par_for loop..." << std::endl;
 
   par_for("cooling", DevExeSpace(), 0, nmb1, ks, ke, js, je, is, ie,
   KOKKOS_LAMBDA(const int m, const int k, const int j, const int i) {
@@ -179,48 +196,26 @@ void SourceTerms::ISMCooling(const DvceArray5D<Real> &w0, const EOS_Data &eos_da
     Real lambda_cooling = ISMCoolFn(temp, tfloor)/cooling_unit;
     Real gamma_heating = heating_rate/heating_unit;
 
-    Real net_cooling = (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating);
-
-    // int mid_i = is + (ie - is) / 2;
-    // int mid_j = js + (je - js) / 2;
-    // int mid_k = ks; // Safe for 2D runs
-
-    // // --- DEBUG: Check values for the center cell of the first MeshBlock ---
-    // if (m == 0 && k == mid_k && j == mid_j && i == mid_i) {
-    //   printf("   -> [Center Cell %d,%d] Temp: %e | lambda_cool: %e | gamma_heat: %e | Net (cool - heat): %e\n", 
-    //          i, j, temp, lambda_cooling, gamma_heating, net_cooling);
-    // }
-
-    Real &x1min = size.d_view(m).x1min;
-    Real &x1max = size.d_view(m).x1max;
-    Real x1v = CellCenterX(i-is, indcs.nx1, x1min, x1max);
-
-    Real &x2min = size.d_view(m).x2min;
-    Real &x2max = size.d_view(m).x2max;
-    Real x2v = CellCenterX(j-js, indcs.nx2, x2min, x2max);
-
-    // Define the exact center of the global domain based on your athinput
-    Real target_x = 0.0; 
-    Real target_y = 0.0; 
-
-    // Calculate the width of a single cell to create a "hitbox"
-    Real dx = (x1max - x1min) / indcs.nx1;
-    Real dy = (x2max - x2min) / indcs.nx2;
-
-    // --- DEBUG: Print if this cell contains the exact center coordinates ---
-    if (fabs(x1v - target_x) <= dx/2.0 && fabs(x2v - target_y) <= dy/2.0 && k == ks) {
-      printf("   -> [Center X:%.2f, Y:%.2f] Temp: %e | lambda_cool: %e | gamma_heat: %e | Net: %e\n", 
-             x1v, x2v, temp, lambda_cooling, gamma_heating, net_cooling);
-    }
-
     u0(m,IEN,k,j,i) -= bdt * w0(m,IDN,k,j,i) *
                         (w0(m,IDN,k,j,i) * lambda_cooling - gamma_heating);
   });
 
-  // --- DEBUG: Print after exiting the parallel loop ---
-  std::cout << ">> DEBUG: Successfully exited ISMCooling par_for loop.\n" << std::endl;
-
   return;
+}
+
+//----------------------------------------------------------------------------------------
+//! \fn Real SourceTerms::CoolingNumberUnit()
+//! \brief number density [cm^-3] corresponding to unit code density:
+//! n_H = X rho/m_H if cool_per_nh (cooling_norm = nh2), else legacy n = rho/(mu m_u)
+
+Real SourceTerms::CoolingNumberUnit() const {
+  if (cool_per_nh) {
+    const Real amass_h = 1.00794;  // hydrogen atomic mass in m_u
+    return cool_xh*pmy_pack->punit->density_cgs()
+           /(amass_h*units::Units::atomic_mass_unit_cgs);
+  }
+  return pmy_pack->punit->density_cgs()/pmy_pack->punit->mu()
+         /units::Units::atomic_mass_unit_cgs;
 }
 
 //----------------------------------------------------------------------------------------

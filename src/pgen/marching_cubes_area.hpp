@@ -65,6 +65,13 @@ inline void InitTables(ParameterInput *pin) {
   Kokkos::deep_copy(et, h_et);
   Kokkos::deep_copy(tt, h_tt);
   Built() = true;
+  // static device Views must be released before Kokkos::finalize, otherwise the run
+  // aborts (and dumps core) at exit with "deallocated after Kokkos::finalize"
+  Kokkos::push_finalize_hook([]() {
+    EdgeTableDev() = DvceArray1D<int>();
+    TriTableDev()  = DvceArray1D<int>();
+    Built() = false;
+  });
 }
 
 }  // namespace mc

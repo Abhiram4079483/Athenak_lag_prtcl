@@ -44,6 +44,9 @@ class SourceTerms {
 
   // data for ISM cooling
   Real hrate;
+  bool cool_per_nh;       // true: n_H^2 Lambda (cooling_norm = nh2); false: n^2 Lambda (n2)
+  Real cool_xh;           // hydrogen mass fraction X used for n_H = X rho/m_H
+  Real CoolingNumberUnit() const;  // number density [cm^-3] of unit code density
 
   // data for relativistic cooling
   Real crate_rel;
